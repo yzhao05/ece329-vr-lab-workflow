@@ -34,7 +34,8 @@ count the number of messages as the number of independent defects.
 | Earliest error belongs to | Typical evidence | Required response |
 |---|---|---|
 | UPM/package resolution | Missing `package.json`, manifest/lock mismatch | Stop and report a protected-foundation defect |
-| Common/shared assembly | Common asmdef fails or source itself does not compile | Stop and report a protected-foundation defect |
+| Common/shared assembly | An implementation script in the installed package fails to compile | Register the eligible file through the Builder workflow, fix the run copy, compile and retest |
+| Protected shared assembly definition or validator | The fix requires a change to a shared asmdef or validation code | Record the evidence and request maintenance |
 | Lab-specific asmdef | Missing reference or Editor/runtime assembly mix | Fix the current Lab output and recompile |
 | Lab-specific C# | Syntax, type, event, overload, accessibility, or lifecycle error | Fix the current Lab output and recompile |
 | Unity/XRI API version | Real installed declaration differs from the call | Correct the Lab call after recording the actual signature; report only if the required package itself is defective |

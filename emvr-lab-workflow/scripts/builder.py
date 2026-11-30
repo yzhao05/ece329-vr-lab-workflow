@@ -94,7 +94,8 @@ if __name__ == "__main__":
     parser.add_argument("--entry-dir", type=Path, default=os.environ.get("EMVR_UNITY_ENTRY_DIR"),
                         help="Writable short local directory for Windows Unity project entries")
     parser.add_argument("workspace", type=Path, help="Builder workspace path, or saved lab ID for unity-project")
-    parser.add_argument("action", help="unity-project, prepare-editor, repair-xr-import, approve-gate, prepare-upload or a labflow command")
+    parser.add_argument("action", help="unity-project, prepare-editor, repair-xr-import, begin-shared-repair, "
+                        "finish-shared-repair, cancel-shared-repair, approve-gate, prepare-upload or a labflow command")
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.action == "unity-project" and args.arguments:
@@ -102,6 +103,12 @@ if __name__ == "__main__":
     try:
         workspace = locate_pack(args.workspace, args.state_dir) if args.action == "unity-project" else args.workspace
         pack = native_path(workspace.resolve(strict=True))
+        if args.action in {"begin-shared-repair", "finish-shared-repair", "cancel-shared-repair"}:
+            from shared_repair import run_shared_repair
+            result = run_shared_repair(pack, args.action, args.arguments)
+            result["status_line"] = read_builder_status(pack, result["lab_id"])["status_line"]
+            print(dump(result))
+            sys.exit(0)
         if args.action in {"prepare-editor", "repair-xr-import"}:
             setup = argparse.ArgumentParser(prog=f"builder.py WORKSPACE {args.action}")
             setup.add_argument("--lab-id", required=True)

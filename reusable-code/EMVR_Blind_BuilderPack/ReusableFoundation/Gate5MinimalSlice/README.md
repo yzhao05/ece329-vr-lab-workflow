@@ -15,9 +15,7 @@ The command verifies every source hash, copies the files byte-for-byte into
 files read-only, and writes
 `BuildEvidence/<lab_id>/gate5-foundation-import.json`.
 
-The copied foundation is also immutable. Lab-specific code must call or compose
-around it. If a source or copied file appears defective, stop the current gate
-and report the defect to the user; do not patch either copy during the rebuild.
+Keep the original source intact and add lab-specific behavior beside the copied assemblies. If the defect is in an eligible Runtime or Editor script in the materialized copy, follow the Builder workflow to register that file, repair it and retest. Preserve the tests and validation code.
 
 The slice supplies:
 

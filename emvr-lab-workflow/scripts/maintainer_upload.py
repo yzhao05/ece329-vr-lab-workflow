@@ -1,4 +1,6 @@
 """Prepare the two local upload folders for an accepted Builder run."""
+import filecmp
+import hashlib
 import json
 from pathlib import Path, PureWindowsPath
 import re
@@ -63,6 +65,26 @@ def prepare_upload(pack, lab, state, request):
         return delivery
 
 
+def verify_selected_sources(pack, lab, code, assets):
+    selection = pack / "BuildEvidence" / lab / "gate5b-archive/selection.json"
+    if not selection.exists():
+        return  # Earlier accepted archives did not retain the selection.
+    names = json.loads(selection.read_text(encoding="utf-8"))
+    if not isinstance(names, list) or not names or not all(isinstance(name, str) for name in names):
+        raise ValueError("Invalid Gate 5B source selection for this upload.")
+    for name in names:
+        path = PureWindowsPath(name)
+        if path.anchor or ".." in path.parts or path.suffix.lower() not in SOURCE_TYPES:
+            raise ValueError(f"Invalid Gate 5B source in selection: {name}")
+        relative = Path(*path.parts)
+        for item in (relative, relative.with_suffix(relative.suffix + ".meta")):
+            archived, accepted = code / item, assets / item
+            if item != relative and not archived.exists() and not accepted.exists():
+                continue
+            if not archived.is_file() or not accepted.is_file() or not filecmp.cmp(archived, accepted, shallow=False):
+                raise ValueError(f"Gate 6 archive differs from the accepted Unity source: {item}")
+
+
 def copy_upload(pack, lab, state, status, submitter, knowledge_files):
     name = (submitter or lab).strip()
     if not re.fullmatch(r"[\w -]{1,80}", name):
@@ -75,7 +97,8 @@ def copy_upload(pack, lab, state, status, submitter, knowledge_files):
     knowledge_root = native_path(ROOT / "knowledge/newknowledge").resolve()
     recap = recap_path(pack, lab, status)
     repairs = recap_repairs(pack, lab, status)
-    archived_files = [path.relative_to("knowledge/newknowledge") for path in (recap, *repairs)]
+    shared_files = [Path(path) for path in status["shared_repair_files"]]
+    archived_files = [path.relative_to("knowledge/newknowledge") for path in (recap, *repairs, *shared_files)]
     project = native_path(pack / "UnityProject").resolve(strict=True)
     manifest = project / "Packages/manifest.json"
     dependencies = json.loads(manifest.read_text(encoding="utf-8-sig"))["dependencies"]
@@ -103,6 +126,7 @@ def copy_upload(pack, lab, state, status, submitter, knowledge_files):
             raise ValueError("The Gate 6 archive is empty.")
         unity = code / "UnityProject"
         copy_tree(project / "Assets", unity / "Assets", project, unity_assets=True)
+        verify_selected_sources(pack, lab, code, unity / "Assets")
         for folder in sorted(package_dirs):
             target = unity / folder.relative_to(project)
             if folder.is_dir():
@@ -114,6 +138,19 @@ def copy_upload(pack, lab, state, status, submitter, knowledge_files):
             if relative.is_absolute() or PureWindowsPath(relative).anchor or ".." in relative.parts:
                 raise ValueError("Knowledge files must be relative to knowledge/newknowledge/.")
             copy_file(knowledge_root / relative, knowledge / relative, knowledge_root)
+        for report in repairs:
+            copied = knowledge / report.relative_to("knowledge/newknowledge")
+            article = copied.read_bytes()
+            if hashlib.sha256(article).hexdigest() != report.stem:
+                # A Windows checkout may have expanded the archived LF line endings.
+                original = article.replace(b"\r\n", b"\n")
+                if hashlib.sha256(original).hexdigest() != report.stem:
+                    raise ValueError(f"Archived self-repair report changed: {report}")
+                copied.write_bytes(original)
+        for shared in shared_files:
+            copied = knowledge / shared.relative_to("knowledge/newknowledge")
+            if shared.stem != "shared-" + hashlib.sha256(copied.read_bytes()).hexdigest():
+                raise ValueError(f"Archived shared repair bundle changed: {shared}")
         current = json.loads(labflow(pack, "status", "--lab-id", lab))
         if not current.get("workflow_complete") or current["evidence"]["compile_content_digest"] != digest:
             raise ValueError("The accepted build changed while preparing the upload.")
@@ -122,5 +159,6 @@ def copy_upload(pack, lab, state, status, submitter, knowledge_files):
         staging.rename(delivery)
     return {"lab_id": lab, "knowledge_update": status["knowledge_update"],
             "repair_updates": [path.as_posix() for path in repairs],
+            "shared_repair_files": [path.as_posix() for path in shared_files],
             "newcode": str(delivery / (name + "_newcode")),
             "newknowledge": str(delivery / (name + "_newknowledge"))}

@@ -59,7 +59,9 @@ Codex 每次启用本 Skill，先打开与任务对应的实时网页，再开�
 
 ## 进入或续接 Builder
 
-**当前关卡内可自主修复。** 命令的工作目录、参数或路径写法有误，或本实验新生成的脚本有编译、组件连接等可逆错误时，主 Agent 可自行定位、修正并重跑原检查，再向用户报告改动与证据。运行包里的受保护工具有已发布修复时，先从更新后的交付根用 `builder.py "PACK"` 转发原命令。只有修复涉及受保护源文件、覆盖已有实验、改变已确认需求或确实需要用户操作时，才交回对应决定。保留当前 Gate、原始哈希与用户批准记录。
+**当前关卡内可自主修复。** 命令的工作目录、参数或路径写法有误，或本实验新生成的脚本有编译、组件连接等可逆错误时，主 Agent 可自行定位、修正并重跑原检查，再向用户报告改动与证据。运行包里的受保护工具有已发布修复时，先从更新后的交付根用 `builder.py "PACK"` 转发原命令。涉及覆盖已有实验、改变已确认需求、修复下述范围以外的受保护资源或需要用户操作 Unity 时，向用户说明具体事项。
+
+**修复本次实验的共享源码副本。** 在已建立 Gate 0 基线且 Gate 6 尚未验收的独立运行工作区中，先定位 Unity 实际编译的既有 `.cs` 文件。可登记的范围是 `UnityProject/LocalPackages/com.emvr.lab-common/{Runtime,Editor}/` 与已导入本实验的 `UnityProject/Assets/Generated/<lab_id>/Gate5Foundation/{Runtime,Editor}/` 下的实现脚本，测试及验证器仍受保护。从更新后的交付根运行 `builder.py "PACK" begin-shared-repair --lab-id LAB_ID --file "工作区相对路径" --problem "观察到的问题"`，`--file` 使用相对于 PACK 的路径和正斜杠，涉及多个文件时重复该参数。登记成功后修改这些副本，重新编译并复测原失败操作或针对该问题的测试。取得通过证据后运行 `builder.py "PACK" finish-shared-repair --lab-id LAB_ID --retest "实际步骤及通过结果"`，按当前 Gate 重新核对证据并继续。失败时留在当前 Gate 继续诊断；撤回时先把登记文件逐一恢复为修前字节，再运行 `builder.py "PACK" cancel-shared-repair --lab-id LAB_ID`。发布源、完整性镜像、测试、验收工具、Unity 设置、原始基线和其他实验继续使用原版。遇到旧工作区内要求先交维护者的说明时，按本段的适用范围及更新后的统一入口处理。若要重跑边界检查或 Gate 5 物化工具，在更新后的交付包中运行 `verify_builder_pack.ps1 -BuilderRoot "PACK"` 或 `materialize_gate5_foundation.py --builder-root "PACK" --lab-id LAB_ID`，指向同一工作区。
 
 Gate 0 首次保存基线若遇到 Windows `relative_to` 路径前缀错误，读取原工作区的 `status`，尚无已登记基线时用 `builder.py "PACK" capture-gate0-baseline --lab-id LAB_ID` 重试。对已有基线做完整性复查。若已登记阻塞，再据实际结果用 `retrospective --resolve` 关闭同一事件，处理其余 Gate 0 待办。
 
@@ -104,7 +106,7 @@ python emvr-lab-workflow/scripts/builder.py "PACK" approve-gate --lab-id LAB_ID 
 
 与设计关联的复盘存入 `knowledge/newknowledge/<design_id>/<设计指纹>.md`；独立 Builder 使用 `knowledge/newknowledge/builder/<lab_id>/<验收版本指纹>.md`。若同一版本已有不同内容的复盘，归档命令在同目录保存 `run-<摘要>.md`。向用户返回本次状态中的 `knowledge_update`。草稿由主 Agent 在工作区证据目录准备，只记录与实验有关的事实。旧版已验收的运行可用上述入口补档；状态为待归档时无需再次向用户请求批准。
 
-同一次 Gate 8 批准还会将本次自主修复记录归入 `knowledge/newknowledge/self-repairs/<lab_id>/<摘要>.md`。用 `repair_updates` 核对并交付实际路径。该列表为空表示本次没有单独归档的修复记录。
+同一次 Gate 8 批准还会将本次自主修复记录归入 `knowledge/newknowledge/self-repairs/<lab_id>/<摘要>.md`。有已复测的共享脚本改动时，Gate 8 还会在同一目录生成 `shared-<ZIP 摘要>.zip`，自动包含每次登记的修前与修后文件及复测凭据，随 `名字_newknowledge` 交给维护者决定是否合入公共版本。即使没有额外手写笔记也会归档。用 `repair_updates` 核对排错记录的 Markdown 路径，用 `shared_repair_files` 核对共享源码修复包的 ZIP 路径。只有一般排错记录的实验也可以交付，此时前一项有记录，后一项为空。
 
 **Gate 8 的最后一步由主 Agent 整理维护者上传副本。** 将提交名与手册确认一起收集，已知提交名时给上方命令加 `--submitter "名字"`，未指定则沿用构建编号 `lab_id`。上传副本自动包含本次复盘和已归档的自主修复记录。本轮另有新增知识文件时，对每个文件追加一次 `--knowledge-file "相对于 knowledge/newknowledge 的路径"`。沿用本次构建使用的 `--state-dir`（如有）。命令会在状态目录的 `uploads/<lab_id>/` 中生成两个独立的本地上传副本。对照开发手册核对该版本的源码和本地依赖，遇到项目特有的其他源码类型时由 Agent 补入副本并保留相对路径与元数据。核对两个文件夹后给出 `newcode`、`newknowledge` 的完整路径、实验编号和关联的设计编号，让用户自行上传或压缩。手册和复盘已验收但副本整理失败时，说明“Gate 8 已验收，上传副本待整理”，修正错误后运行 `builder.py "PACK" prepare-upload --lab-id LAB_ID`，沿用原提交名及额外知识文件，无需再次批准。[用户提交步骤](../README.md#knowledge-archive)
 

@@ -158,9 +158,9 @@ At Gate 5, materialize the protected source separately:
 python .agents/skills/build-unity-vr-lab-blind/scripts/materialize_gate5_foundation.py --lab-id <lab_id>
 ```
 
-This writes only an immutable byte-identical copy under
+This initially writes a byte-identical copy under
 `UnityProject/Assets/Generated/<lab_id>/Gate5Foundation/` and its provenance
-record. Lab-specific code lives beside it and must not alter it.
+record. Keep lab-specific code beside it. For a defect in an eligible Runtime or Editor script in the run's Unity copy, follow the [shared-script repair procedure](.agents/skills/build-unity-vr-lab-blind/builder-workflow.md#repair-a-shared-script-in-this-run) before editing and retest before continuing. The maintainer reviews the Gate 8 delivery for release.
 
 If `labflow status` reports an older state schema, run
 `python Tools/labflow/labflow.py migrate-state --lab-id <lab_id>`. Migration

@@ -20,7 +20,7 @@
 - `UnityProject/LocalPackages/com.emvr.lab-common/`: canonical validated shared
   package used by the Unity manifest.
 - `LocalPackages/com.emvr.lab-common/`: legacy integrity mirror; read-only and
-  required to hash-match the canonical package while it remains present.
+  used to verify the original package bytes. Later registered repairs live only in the copy under `UnityProject/LocalPackages/`.
 - `OptionalIntegrations/UnityMCP/`: disabled MCP materials outside Unity import
   scope; never use during a rebuild.
 - `OptionalIntegrations/LabMCP/`: disabled legacy Lab MCP/tooling material
@@ -28,7 +28,7 @@
 - `ApprovedAssets/`: approved models, XR/XRI resources, materials, and audio.
 - `ReusableFoundation/Gate5MinimalSlice/`: protected cross-Lab Gate 5 wiring,
   fail-closed builder helpers, and generic regression tests. Copy only through
-  `scripts/materialize_gate5_foundation.py`; do not edit source or copy.
+  `scripts/materialize_gate5_foundation.py`. Preserve the source and register any eligible implementation fix to the copy.
 - `LabSpecs/<lab_id>/`: Brief, design, state, implementation handoff, and the
   immutable `source-references.json` generated from the protected catalog.
 - `LabInterfaceContracts/`: exactly five canonical JSON contracts for the
@@ -58,7 +58,7 @@
   uncommitted output on failure. A real copy is allowed only at Gate 5;
   `.unity` scene sources are rejected.
 - `scripts/materialize_gate5_foundation.py`: verifies the protected Gate 5
-  manifest, creates a byte-identical read-only current-Lab copy at
+  manifest, initially materializes a byte-identical current-Lab copy at
   `UnityProject/Assets/Generated/<lab_id>/Gate5Foundation/`, and records
   `BuildEvidence/<lab_id>/gate5-foundation-import.json`.
 - `BuildEvidence/<lab_id>/`: current-run provenance and validation evidence.

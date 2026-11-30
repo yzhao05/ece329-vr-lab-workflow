@@ -572,6 +572,8 @@ class SQLiteStoreTests(unittest.TestCase):
         store.save(session)
         store._updated_at[session.design_id] = time.time() - 86_401
 
+        with self.assertRaises(SessionConflict):
+            store.save(session, expected_revision=session.revision)
         with self.assertRaises(SessionNotFound):
             store.get(session.design_id)
 

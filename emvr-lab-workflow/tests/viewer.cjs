@@ -13,6 +13,7 @@ const view = {
 };
 let latest = "design_a";
 let designStatus = 200;
+let standaloneStatus = 200;
 const words = new Uint32Array([1,3, 0,0,0, 0,0,0, 0,0,0, 1,3,3,0,1,2]);
 new Float32Array(words.buffer,8,9).set([-1,0,0, 1,0,0, 0,1,0.5]);
 let geometryRequests = 0;
@@ -23,6 +24,10 @@ for (const asset of ["scene-preview.js","vendor/three-0.160.1/three.module.min.j
 }
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://localhost").pathname;
+  if (url === "/_session/standalone") {
+    res.writeHead(standaloneStatus, {"Content-Type":"application/json"});
+    return res.end(JSON.stringify({standalone:true, builder:view.builder}));
+  }
   if (req.url === "/data/design_a.json?geometry=fixture") {
     geometryRequests++;
     if (geometryRequests === 1) { res.writeHead(503); return res.end(); }
@@ -73,6 +78,9 @@ const server = http.createServer((req, res) => {
     view.builder = {current_gate:1,current_gate_name:"Brief confirmed",approved_gates:[0],gate_ready_for_approval:true};
     await page.waitForFunction(() => document.querySelector("#gates [aria-current=step]").textContent.includes("待确认"));
     assert.match(await page.locator("#gates li").first().innerText(), /已确认/);
+    view.builder = {current_gate:1,approved_gates:[0],stage:"blocker_recovery",gate_ready_for_approval:false};
+    await page.waitForFunction(() => document.querySelector("#gates [aria-current=step]")?.textContent.includes("受阻"));
+    assert.match(await page.locator("#builder").innerText(), /Gate 1.*受阻/);
     view.builder = {current_gate:null, approved_gates:[], stage:"workspace_missing"};
     await page.waitForFunction(() => document.querySelector("#builder").textContent.includes("待恢复"));
     assert.equal(await page.locator("#gates [aria-current=step]").count(), 0);
@@ -140,7 +148,18 @@ const server = http.createServer((req, res) => {
     assert.equal(await page.locator("#notes dt").count(), 0);
     await page.goto(base + "/?design=missing");
     await page.waitForFunction(() => document.querySelector("#progress").textContent.includes("无法读取"));
-    console.log("PASS: four panels, desktop/mobile, safe text, refresh, missing design.");
+    view.builder = {current_gate:5,approved_gates:[0,1,2,3,4],stage:"blocker_recovery"};
+    await page.goto(base + "/?session=standalone");
+    await page.waitForFunction(() => document.querySelector("#progress").textContent.includes("独立 Builder"));
+    standaloneStatus = 503;
+    await page.waitForFunction(() => document.querySelector("#progress").textContent.includes("更新暂时中断"));
+    await page.locator("#language").click();
+    assert.match(await page.locator("#progress").innerText(), /Refresh interrupted/);
+    assert.match(await page.locator("#builder").innerText(), /Gate 5.*Blocked/);
+    standaloneStatus = 404;
+    await page.waitForFunction(() => document.querySelector("#progress").textContent.includes("Could not read"));
+    assert.equal(await page.locator("#gates [aria-current]").count(), 0);
+    console.log("PASS: four panels, scene preview, desktop/mobile, language, refresh, missing design and blocked Builder.");
   } finally {
     if (browser) await browser.close();
     server.close();

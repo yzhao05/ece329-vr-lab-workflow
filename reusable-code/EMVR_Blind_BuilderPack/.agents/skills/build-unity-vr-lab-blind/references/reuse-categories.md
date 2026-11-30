@@ -17,13 +17,11 @@ Obtain Category A/B source locations only from the current immutable
 `Policies/reuse-source-references.json`. Resolve repository-relative paths
 against the current Builder Pack root. Never alter a referenced source or save
 the runtime resolver's absolute path; use the declared reference/import/copy
-mode so source bytes stay unchanged.
+mode to preserve original source bytes. Register eligible edits to the installed Unity copy using the Builder workflow.
 
 The protected Gate 5 foundation is Category A with controlled-copy semantics,
 not an editable Category B example. Run `materialize_gate5_foundation.py`; it
-copies the manifest-verified source byte-for-byte into the current Lab. Do not
-edit either `ReusableFoundation/Gate5MinimalSlice/Source/` or
-`Assets/Generated/<lab_id>/Gate5Foundation/`. Domain code calls or composes
+copies the manifest-verified source byte-for-byte into the current Lab. Keep `ReusableFoundation/Gate5MinimalSlice/Source/` read-only. Repair eligible `.cs` files in the generated copy using the registered run-local procedure. Domain code calls or composes
 around it from separate Lab-owned paths.
 
 ## B — conditional reuse

@@ -135,8 +135,7 @@ Release frozen hashes are maintainer-owned and must not be edited by a rebuild
 Agent. In Gate 0, after recording an observed Builder Boundary PASS, run
 `python Tools/labflow/labflow.py capture-gate0-baseline --lab-id <lab_id>` once.
 Never overwrite or recapture it. All later gates must stop if `labflow` reports any
-protected file added, removed, or changed relative to that snapshot. The
-current Lab's blocker lesson is the only planned exclusion.
+unregistered change to a protected file relative to that snapshot. Register eligible shared implementation repairs using the procedure in `builder-workflow.md`; keep the original baseline. The current lab's blocker lesson can be extended by the recovery command.
 
 For a maintainer-repaired pre-scaffold Gate 4 run, follow the compatibility
 receipt rules in `Policies/reuse-policy.md`. Preserve the original baseline,
@@ -154,10 +153,7 @@ source-reference bindings, prior approvals, or grant any Gate 5 evidence.
 Gate 5 also has a protected reusable source at
 `ReusableFoundation/Gate5MinimalSlice/`. Copy it only with the Skill's
 `materialize_gate5_foundation.py` into
-`UnityProject/Assets/Generated/<lab_id>/Gate5Foundation/`. The source and the
-generated copy are both immutable: do not hand-copy, patch, rename, fork, or
-rewrite them. Current-Lab domain code must call or compose around them. A hash,
-API, or behavior defect is a protected-foundation blocker owned by the user.
+`UnityProject/Assets/Generated/<lab_id>/Gate5Foundation/`. Keep this source and the import manifest intact. A defect in eligible Runtime or Editor C# in the Unity copy can be registered, repaired and retested in the run. Keep domain code alongside these assemblies.
 
 Unity MCP is disabled for this workflow. Do not call Unity MCP tools or its
 generated Skills, add its package dependency, restore its active NuGet DLLs, or
@@ -226,8 +222,7 @@ and failed contract validation open it automatically. For other blockers run
 ownership, rerun failed checks, then `retrospective --resolve` with verified cause,
 fix, verification, prevention and lesson. Return to the same gate; recovery is
 not gate approval. See Skill `references/workflow-gates.md` for exact commands.
-Pending evidence alone is not a blocker incident. Protected defects still require
-maintainer repair and must not be bypassed by this automatic subflow.
+Register and retest eligible run-local shared scripts as described in the Builder workflow. Escalate other protected defects with the evidence.
 
 ## Protected workflow foundation
 
@@ -242,7 +237,7 @@ Publishing guidance is in README_USER.md. The maintainer-only
 tooling/instruction files at pending Gate 5; it never permits asset changes or
 baseline replacement and grants no gate evidence.
 
-During a Lab rebuild, treat the workflow foundation as user-owned and read-only.
+During a lab rebuild, preserve the workflow foundation. The only shared implementation edits are registered runtime/editor script repairs in this lab's Unity project under the Builder workflow's shared-script repair procedure.
 This includes `.gitattributes`, `.gitignore`, `AGENTS.md`, `.agents/`, `Policies/`, `Tools/`, `LocalPackages/`,
 `UnityProject/LocalPackages/`, `OptionalIntegrations/`,
 `ApprovedAssets/`, `ReusableFoundation/`, `KnowledgeBase/`, `LabSpecs/templates/`, example contracts,
@@ -253,20 +248,19 @@ shared content under `UnityProject/Assets/` such as `ApprovedReuse/` and
 Before reading or transferring reusable implementation, validate
 `Policies/reuse-source-references.json` and the current
 `LabSpecs/<lab_id>/source-references.json` with `labflow source-references`.
-The catalog, per-Lab manifest, and every referenced source are read-only. Use
+Preserve the catalog, per-lab manifest and original source bytes. The registered run-local copies are verified against their repair records. Use
 only the declared transfer mode. Persist repository-relative POSIX paths only;
 the resolver's absolute output is temporary and must not enter generated files.
 
 The Builder Agent may write only the current Lab's specification, five
-non-example contracts, declared Lab-specific Unity output files, and
+non-example contracts, registered shared-script copies, declared Lab-specific Unity output files, and
 `BuildEvidence/<lab_id>/`. Automatic blocker recovery may record numbered
 incidents there and use `labflow retrospective --resolve` to append verified
 lessons to `KnowledgeBase/rebuild-lessons/<lab_id>.md`. This is the only knowledge
-write exception: prior entries, previous-run lessons, reusable sources and Common
-remain read-only. Never hand-edit completed incident reports or their hashes.
+write exception for lessons. Preserve prior entries, previous-run lessons and original sources. Never hand-edit completed incident reports or their hashes.
 
 If inspection reveals a defect, missing dependency, stale rule, or required
-change in the protected foundation, stop the current gate and report the
+change outside the scope of run-local shared-script repairs, stop the current gate and report the
 affected path, evidence, impact, and required user action. Do not modify the
 protected file, weaken a verifier, copy a patched substitute into the Lab, or
 provide a ready-to-paste patch, replacement code, or repair command. The user

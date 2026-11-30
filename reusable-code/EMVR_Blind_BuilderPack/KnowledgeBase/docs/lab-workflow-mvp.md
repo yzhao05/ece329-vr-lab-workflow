@@ -13,7 +13,7 @@ The room source is the actual modular EMVR room under `ApprovedAssets/EMVRRoom`;
 the XRI Teleportation Environment sample ground is not accepted as a room.
 Gate 5 also rejects world-space UI viewed from its back by the runtime camera;
 for Unity Canvas/TextMesh the readable front normal is `-Transform.forward`.
-Its source and generated copy are immutable. The reusable foundation checkpoint
+Preserve the original foundation source. To repair an eligible implementation script in the generated copy, register the change and retest in the current run. The reusable foundation checkpoint
 must pass before target-domain code is added.
 
 Every core desktop interaction defaults to a functionally equivalent XR path
@@ -137,9 +137,7 @@ python Tools/labflow/labflow.py retrospective --lab-id <lab_id> --kind <code|log
 ```
 
 Classify ownership and diagnose the earliest root cause. Repair current-Lab output
-within authorization, then rerun the failed check. Protected-foundation defects
-still require maintainer repair; automatic recovery grants no permission to edit
-sources, hashes, policies or baselines. Record their diagnosis and remain blocked.
+within authorization, then rerun the failed check. Register eligible run-local shared script changes as described in the Builder workflow and record the actual retest. For fixes that require a change to a protected release source, policy or baseline, report the evidence and wait for maintenance.
 Do not switch gates, self-approve, or invent passing evidence to leave recovery.
 
 After the fix is verified, record any required passed evidence and run:
@@ -174,7 +172,7 @@ Legacy Gate 7/9/10 records remain history and never drive the new sequence.
 - Read `KnowledgeBase/docs/unity-compile-error-playbook.md` before Lab C#.
 - Record exact Common/Unity/XRI API signatures in the design.
 - Clear and recompile; diagnose the earliest error before cascades.
-- Fix current Lab output directly. Report protected-foundation ownership.
+- Fix current Lab output directly. Register eligible shared-script copies before editing and retest. Report defects outside that scope.
 - Add no more code while the current compile checkpoint is failing.
 - Rerun the checkpoint after every Lab-specific C# edit.
 

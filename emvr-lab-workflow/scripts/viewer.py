@@ -13,14 +13,14 @@ import subprocess
 import sys
 import time
 from urllib.parse import parse_qs, urlsplit
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 import webbrowser
 
 from workspace import DEFAULT_STATE, ROOT, SNAPSHOT_VERSION, active_builder, dump, lock, missing_workspace_status, native_path, read_builder_status, run_directory, valid_id, write_json
 from scene_layout import scene_layout
 
 
-VIEWER_PROTOCOL = 13
+VIEWER_PROTOCOL = 14
 PREVIEW_ASSETS = {"scene-preview.js", "vendor/three-0.160.1/three.module.min.js", "vendor/three-0.160.1/OrbitControls.js"}
 WEB_ASSETS = {"index.html", "style.css", "stages.json", "viewer.js"} | PREVIEW_ASSETS
 
@@ -35,6 +35,18 @@ def web_asset(web, name):
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def read_snapshot(path):
+    try:
+        view = read_json(path)
+    except (UnicodeError, json.JSONDecodeError):
+        return None
+    if (isinstance(view, dict) and view.get("design_id", path.stem) == path.stem
+            and isinstance(view.get("check", {}), dict)
+            and (view.get("builder") is None or isinstance(view["builder"], dict))):
+        return view
+    return None
 
 
 def session_file(state, token):
@@ -63,14 +75,18 @@ def snapshot_is_current(revision, view):
 
 def live_design(state, web, key):
     path = web / "data" / (key + ".json")
-    view = read_json(path)
+    view = read_snapshot(path)
     revision = saved_revision(state, key)
     if revision is None:
+        if view is None:
+            raise ValueError("Published snapshot is unreadable and no saved design was found")
         return view  # Shared snapshots can outlive their private Builder workspace.
-    if not snapshot_is_current(revision, view):
+    if view is None or not snapshot_is_current(revision, view):
         # Only upgrade an already published record. A GET cannot expose other saved designs.
-        restore_saved_view(state, web, key)
-        view = read_json(path)
+        restore_saved_view(state, web, key, published_only=True)
+        view = read_snapshot(path)
+        if view is None:
+            raise ValueError("Published snapshot could not be restored")
     previous = view.get("builder")
     fingerprint = view.get("builder_source_fingerprint") or (previous or {}).get("source_fingerprint")
     if not fingerprint:
@@ -90,16 +106,18 @@ def live_design(state, web, key):
     return view
 
 
-def restore_saved_view(state, web, key):
+def restore_saved_view(state, web, key, *, published_only=False):
     # Called by an explicit open, or to upgrade a snapshot already published.
     path = web / "data" / (key + ".json")
     with lock(state / "locks" / (key + ".lock")):
+        if published_only and not path.is_file():
+            raise FileNotFoundError(path)
         revision = saved_revision(state, key)
         if revision is None:
             return
         if path.is_file():
-            view = read_json(path)
-            if snapshot_is_current(revision, view):
+            view = read_snapshot(path)
+            if view is not None and snapshot_is_current(revision, view):
                 return
         from workflow import WorkflowEngine, HostAgentGenerator, SQLiteSessionStore, project_view
         from ece329_workflow.models import SessionNotFound
@@ -215,12 +233,22 @@ def serve(state, web, nonce, port):
             server.handle_request()
 
 
+class NoInstanceRedirect(HTTPRedirectHandler):
+    """Only the process listening on the registered port can confirm its identity."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def running_url(info):
     try:
         port = int(info["port"])
         url = f"http://127.0.0.1:{port}/"
-        with build_opener(ProxyHandler({})).open(url + "_instance", timeout=1) as response:
-            identity = json.load(response)
+        with build_opener(ProxyHandler({}), NoInstanceRedirect()).open(url + "_instance", timeout=1) as response:
+            body = response.read(1025)
+            if len(body) > 1024:
+                return None
+            identity = json.loads(body)
             if isinstance(identity, dict) and identity.get("instance") == info["instance"]:
                 return url
     except (OSError, ValueError, KeyError):

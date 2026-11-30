@@ -208,7 +208,9 @@ class HandbookWorkflowTests(unittest.TestCase):
         return report
 
     def readiness_without_protected_fixture(self):
-        with mock.patch.object(labflow, 'protected_baseline_errors', return_value=[]), mock.patch.object(labflow, 'source_reference_errors', return_value=[]):
+        with (mock.patch.object(labflow, 'protected_baseline_errors', return_value=[]),
+              mock.patch.object(labflow, 'source_reference_errors', return_value=[]),
+              mock.patch.object(labflow, 'gate5_materialization_errors', return_value=[])):
             return labflow.gate_readiness_errors(self.root, self.state, 8)
 
     def test_reviewed_handbooks_pass_without_rewriting_cited_legacy_summary(self):
@@ -407,11 +409,12 @@ class HandbookWorkflowTests(unittest.TestCase):
         self.assertEqual(patch['lab_id'],self.lab)
         with self.assertRaisesRegex(ValueError,'already exists'):h.init_master_addendum(self.root,self.state,labflow)
 
-    def status_payload(self, blockers):
+    def status_payload(self, blockers, materialization_errors=()):
         output=io.StringIO()
         with mock.patch.object(labflow,'load_state',return_value=self.state), \
              mock.patch.object(labflow,'validate_workspace_mode'), \
              mock.patch.object(labflow,'validate_contracts',return_value=([],[],{})), \
+             mock.patch.object(labflow,'gate5_materialization_errors',return_value=list(materialization_errors)), \
              mock.patch.object(labflow,'gate_readiness_errors',return_value=blockers), \
              mock.patch.object(labflow,'next_action',return_value='Revalidate'),contextlib.redirect_stdout(output):
             labflow.command_status(argparse.Namespace(project_root=self.root,lab_id=self.lab))
@@ -433,6 +436,13 @@ class HandbookWorkflowTests(unittest.TestCase):
         self.assertEqual(payload['stage'],'acceptance_revalidation')
         self.assertTrue(payload['acceptance_errors'])
         self.assertEqual(self.state,before)
+
+    def test_status_marks_a_changed_materialized_copy_as_unaccepted(self):
+        problem = 'Gate 5 foundation copy was modified'
+        payload = self.status_payload([problem], [problem])
+        self.assertTrue(payload['acceptance_recorded'])
+        self.assertFalse(payload['accepted'])
+        self.assertIn(problem, payload['acceptance_errors'])
 
     def test_final_8a_change_invalidates_8b(self):
         self.master_ready();review=m.read(self.directory/'8a-review.json');review['content']['same_version']['observation']='Updated review observation.'
@@ -478,6 +488,7 @@ class HandbookWorkflowTests(unittest.TestCase):
         self.state['last_contract_validation'] = {'ok': True, 'content_digest': labflow.contract_inputs_digest(self.root, self.lab)}
         self.state['input_confirmations'] = {scope: {'content_digest': labflow.input_confirmation_digest(self.root, self.lab, scope)} for scope in ('brief', 'design')}
         with mock.patch.object(labflow,'load_current_state',return_value=self.state), \
+             mock.patch.object(labflow,'gate5_materialization_errors',return_value=[]), \
              mock.patch.object(labflow,'protected_baseline_errors',return_value=[]), \
              mock.patch.object(labflow,'source_reference_errors',return_value=[]), \
              mock.patch.object(labflow,'manual_tools',return_value=m), \
@@ -495,6 +506,7 @@ class HandbookWorkflowTests(unittest.TestCase):
         for relative in labflow.evidence_relative_paths(self.lab):
             path=self.root/relative;path.write_text(self.lab+' verified evidence',encoding='utf-8')
         with mock.patch.object(labflow,'load_current_state',return_value=self.state), \
+             mock.patch.object(labflow,'gate5_materialization_errors',return_value=[]), \
              mock.patch.object(labflow,'protected_baseline_errors',return_value=[]), \
              mock.patch.object(labflow,'source_reference_errors',return_value=[]), \
              mock.patch.object(labflow,'save_state'):

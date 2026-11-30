@@ -78,6 +78,60 @@ def make_scaffold_fixture(root: Path) -> dict:
     return state
 
 
+class RunLocalRepairTests(unittest.TestCase):
+    def test_common_and_foundation_repairs_preserve_baseline_and_invalidate_old_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(labflow.native_path(Path(tmp)))
+            lab = "lab_example"
+            tools = labflow.repair_tools()
+            with self.assertRaisesRegex(ValueError, "Outside"):
+                tools.original_source(root, lab, tools.COMMON + "/Editor/Samples/EmVrMinimalValidationSceneBuilder.cs")
+            common = tools.COMMON + "/Runtime/LabDisplay.cs"
+            generated = f"UnityProject/Assets/Generated/{lab}/Gate5Foundation/Editor/Builder.cs"
+            originals = {common: tools.MIRROR + "/Runtime/LabDisplay.cs",
+                         generated: tools.FOUNDATION + "/Editor/Builder.cs"}
+            for live, original in originals.items():
+                for rel in (live, original):
+                    labflow.write_text(root / rel, "class A {}")
+            state = make_scaffold_fixture(root)
+            self.assertEqual(labflow.protected_baseline_errors(root, state), [])
+            original_lock = (root / state["protected_baseline"]["path"]).read_bytes()
+            previous = labflow.gate5_lab_output_digest(root, lab)
+            home = root / "BuildEvidence" / lab / "shared-repairs"
+            for sequence in (1, 2):
+                stage = home / f"{sequence:04d}"
+                record = {"schema": 1, "sequence": sequence, "lab_id": lab, "gate": 5,
+                          "problem": "Wrong lab display", "retest": "Unity compile and affected display passed.", "files": []}
+                for rel in originals:
+                    live = root / rel
+                    before = stage / "before" / rel
+                    after = stage / "after" / rel
+                    before.parent.mkdir(parents=True)
+                    after.parent.mkdir(parents=True)
+                    before.write_bytes(live.read_bytes())
+                    live.write_text(f"class Corrected{sequence} {{}}", encoding="utf-8")
+                    after.write_bytes(live.read_bytes())
+                    record["files"].append({"path": rel, "before_sha256": labflow.file_sha256(before).lower(),
+                                            "after_sha256": labflow.file_sha256(after).lower()})
+                labflow.write_json(stage / "receipt.json", record)
+                self.assertEqual(labflow.protected_baseline_errors(root, state), [])
+                self.assertEqual(tools.inventory_common(root), root / tools.MIRROR)
+                digest = labflow.gate5_lab_output_digest(root, lab)
+                self.assertNotEqual(digest, previous)
+                previous = digest
+            self.assertEqual((root / state["protected_baseline"]["path"]).read_bytes(), original_lock)
+            (home / ".pending").mkdir()
+            self.assertIn("Pending shared", str(labflow.protected_baseline_errors(root, state)))
+            (home / ".pending").rmdir()
+            (root / common).write_text("class FurtherEdit {}", encoding="utf-8")
+            self.assertIn("last verified repair", str(labflow.protected_baseline_errors(root, state)))
+            self.assertNotEqual(labflow.gate5_lab_output_digest(root, lab), previous)
+            self.assertEqual(len(tools.verified_repairs(root, lab, check_current=False)), 2)
+            (home / "0002" / "before" / common).write_bytes(b"lost predecessor")
+            with self.assertRaisesRegex(ValueError, "snapshots or chain"):
+                tools.verified_repairs(root, lab, check_current=False)
+
+
 def add_maintenance_fixture(root: Path, state: dict) -> Path:
     """Model explicit maintainer issuance, never automatic drift acceptance."""
     baseline = labflow.read_json(root / state["protected_baseline"]["path"])
@@ -1286,12 +1340,15 @@ class LabflowTests(unittest.TestCase):
                 / "Safe.cs"
             )
             destination.parent.mkdir(parents=True)
-            destination.write_text("modified", encoding="utf-8")
+            destination.write_bytes(source.read_bytes())
             evidence = root / "BuildEvidence" / "lab_example" / "gate5-foundation-import.json"
             labflow.write_json(
                 evidence,
                 {
                     "lab_id": "lab_example",
+                    "source_manifest": manifest.relative_to(root).as_posix(),
+                    "source_manifest_sha256": labflow.file_sha256(manifest),
+                    "copy_mode": "byte_for_byte_read_only",
                     "files": [
                         {
                             "destination": destination.relative_to(root).as_posix(),
@@ -1300,8 +1357,19 @@ class LabflowTests(unittest.TestCase):
                     ],
                 },
             )
+            self.assertEqual(labflow.gate5_materialization_errors(root, "lab_example"), [])
+            destination.write_text("modified", encoding="utf-8")
             errors = labflow.gate5_materialization_errors(root, "lab_example")
             self.assertTrue(any("was modified" in item for item in errors))
+            state = {"lab_id": "lab_example", "evidence": labflow.default_evidence()}
+            with mock.patch.object(labflow, "protected_baseline_errors", return_value=[]):
+                for gate in (6, 8):
+                    with self.subTest(gate=gate):
+                        errors = labflow.gate_readiness_errors(root, state, gate)
+                        self.assertTrue(any("was modified" in item for item in errors))
+            evidence.write_text("{", encoding="utf-8")
+            self.assertTrue(any("Cannot read" in item for item in
+                                labflow.gate5_materialization_errors(root, "lab_example")))
 
     def test_gate_five_rejects_missing_mandatory_room_import(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1671,7 +1739,9 @@ class CompactWorkflowTests(unittest.TestCase):
             state['last_contract_validation'] = {'ok': True, 'content_digest': labflow.contract_inputs_digest(root, "lab_example")}
             state['input_confirmations'] = {scope: {'content_digest': labflow.input_confirmation_digest(root, "lab_example", scope)} for scope in ('brief', 'design')}
             labflow.save_state(root, "lab_example", state)
-            with mock.patch.object(labflow, "protected_baseline_errors", return_value=[]), mock.patch.object(labflow, "source_reference_errors", return_value=[]):
+            with (mock.patch.object(labflow, "protected_baseline_errors", return_value=[]),
+                  mock.patch.object(labflow, "source_reference_errors", return_value=[]),
+                  mock.patch.object(labflow, "gate5_materialization_errors", return_value=[])):
                 self.assertEqual(labflow.gate_readiness_errors(root, state, 6), [])
                 args = argparse.Namespace(project_root=root, lab_id="lab_example", gate=6, note="继续")
                 self.assertEqual(labflow.command_approve_gate(args), 0)

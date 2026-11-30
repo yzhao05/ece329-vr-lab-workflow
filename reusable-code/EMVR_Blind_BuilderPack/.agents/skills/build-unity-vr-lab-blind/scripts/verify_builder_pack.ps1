@@ -1,5 +1,6 @@
 param(
-    [string]$BuilderRoot = ""
+    [string]$BuilderRoot = "",
+    [string]$PythonExecutable = "python"
 )
 
 $ErrorActionPreference = "Stop"
@@ -392,8 +393,19 @@ function Get-DirectoryDigest([string]$Path) {
 
 $canonicalCommon = Join-Path $BuilderRoot "UnityProject\LocalPackages\com.emvr.lab-common"
 $legacyCommonMirror = Join-Path $BuilderRoot "LocalPackages\com.emvr.lab-common"
+$inventoryCommon = $canonicalCommon
+$repairDirectories = @(Get-ChildItem -Path (Join-Path $BuilderRoot 'BuildEvidence\*\shared-repairs') -Directory -ErrorAction SilentlyContinue)
+if ($repairDirectories.Count -gt 0) {
+    $verifier = Join-Path $PSScriptRoot '..\..\..\..\Tools\labflow\shared_repairs.py'
+    $verifiedCommon = & $PythonExecutable $verifier $BuilderRoot
+    if ($LASTEXITCODE -ne 0 -or $verifiedCommon -notin @('LocalPackages/com.emvr.lab-common','UnityProject/LocalPackages/com.emvr.lab-common')) {
+        $errors.Add("Run-local shared implementation repair validation failed.")
+    } else {
+        $inventoryCommon = Join-Path $BuilderRoot $verifiedCommon
+    }
+}
 if ((Test-PortablePath -LiteralPath $canonicalCommon) -and (Test-PortablePath -LiteralPath $legacyCommonMirror)) {
-    $canonicalHash = Get-DirectoryDigest $canonicalCommon
+    $canonicalHash = Get-DirectoryDigest $inventoryCommon
     $mirrorHash = Get-DirectoryDigest $legacyCommonMirror
     if ($canonicalHash -ne $mirrorHash) {
         $errors.Add("Duplicate Common packages have drifted. The user must synchronize or remove the legacy root mirror.")
@@ -438,12 +450,12 @@ if (Test-PortablePath -LiteralPath $inventoryPath) {
         }
     }
     if (Test-PortablePath -LiteralPath $canonicalCommon) {
-        $commonFiles = @(Get-ChildItem -LiteralPath $canonicalCommon -Recurse -File)
+        $commonFiles = @(Get-ChildItem -LiteralPath $inventoryCommon -Recurse -File)
         $commonBytes = ($commonFiles | Measure-Object -Property Length -Sum).Sum
         if ($commonFiles.Count -ne [int]$commonInventory.files -or $commonBytes -ne [long]$commonInventory.bytes) {
             $errors.Add("Canonical Common file count/size differs from the frozen inventory.")
         }
-        if ($commonInventory.directory_digest_sha256 -and (Get-DirectoryDigest $canonicalCommon) -ne [string]$commonInventory.directory_digest_sha256) {
+        if ($commonInventory.directory_digest_sha256 -and (Get-DirectoryDigest $inventoryCommon) -ne [string]$commonInventory.directory_digest_sha256) {
             $errors.Add("Canonical Common content digest differs from the frozen inventory.")
         }
     }

@@ -42,7 +42,7 @@ Do not replace these responsibilities with new Lab-specific equivalents.
 | Application scene lifecycle | `EmVrPersistentServiceRoot`, `EmVrSceneLoader` | Required for Start/Lab/Back and reload/reset lifecycle. A domain-only prototype may leave this pending but cannot reach final acceptance. |
 | Read-only scene validation | `EmVrSceneValidator` | Run after every build and require zero errors; record warnings explicitly. |
 | Room/environment baseline | `ApprovedAssets/EMVRRoom/Prefabs/Room_Big_Part_01.prefab` | Instantiate this approved modular room in every new Lab scene with its `.meta` and dependency closure. Require visible floor, wall, and roof geometry; the XRI `Teleportation Environment` sample ground is not a room. Do not replace it with generated primitive walls. |
-| Gate 5 wiring foundation | `ReusableFoundation/Gate5MinimalSlice` via `materialize_gate5_foundation.py` | Copy only through the materializer; keep source and generated copy immutable. Use its EventSystem/button/spawn-visibility/build-guard helpers and run its three EditMode tests before domain code. |
+| Gate 5 wiring foundation | `ReusableFoundation/Gate5MinimalSlice` via `materialize_gate5_foundation.py` | Materialize the verified source. Register an eligible repair before editing a generated implementation script. Use its EventSystem/button/spawn-visibility/build-guard helpers and run its three EditMode tests before domain code. |
 
 The Common contract interfaces and internal support types are reused
 transitively. Do not add meaningless components merely to mention every source
@@ -121,7 +121,7 @@ The Builder Agent must preserve this ownership boundary:
 2. Import the approved room, `XR Interaction Setup`, and `XR Device Simulator`
    only with GUID closure and preserve their source. Retain the validated
    Up/Down-arrow `Keyboard Y Translate` bindings.
-3. Materialize the Gate 5 foundation byte-for-byte and never edit either copy.
+3. Materialize the Gate 5 foundation byte-for-byte. For a shared implementation defect, register the run-local script before editing, then repeat the failing test.
 4. Put only the target's domain object, deterministic solver/result, adapter,
    state membership, telemetry/assist mapping, and domain tests in editable
    current-Lab paths.

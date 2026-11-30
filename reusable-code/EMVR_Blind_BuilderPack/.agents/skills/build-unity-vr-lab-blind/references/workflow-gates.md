@@ -61,7 +61,7 @@ cleared Console with zero compiler errors.
 
 For a compile failure, capture the earliest error and the first 20 relevant
 messages after Clear/recompile. Classify it before editing. Fix current Lab
-output directly; report protected foundation failures to the user. Never add
+output directly; register eligible shared-script repairs before editing. Report defects in other protected resources. Never add
 more Lab code while the current gate still has compiler errors.
 
 The workflow foundation is read-only during a rebuild. If a gate exposes a
@@ -83,11 +83,11 @@ Mode` is incomplete by itself and cannot satisfy a gate handoff.
 The verifier passes; every `file:` dependency resolves to a real
 `package.json`; `manifest.json` and `packages-lock.json` agree; Common resolves
 from `UnityProject/LocalPackages`; Unity MCP and `UNITY_MCP_READY` are absent;
-no Gold artifact or protected-foundation repair is present. Complete this gate
+no Gold artifact or unregistered protected change is present. Complete this gate
 with a valid, read-only per-Lab source-reference manifest whose catalog and
 manifest hashes are recorded in state. Every source path must be normalized
 repository-relative POSIX and resolve inside the current Builder Pack; the
-manifest and referenced source content must remain unchanged through completion.
+manifest and original sources remain unchanged through completion. Changes to eligible C# in the installed package must match a verified run-local repair.
 Complete this gate before writing Lab C#. Recursively read every prior lesson under
 `KnowledgeBase/rebuild-lessons/` except files named `README.md`, including the
 recommended pre-workflow construction experience, and complete the current Lab's
@@ -102,9 +102,7 @@ Immediately afterward, still in Gate 0, run
 `python Tools/labflow/labflow.py capture-gate0-baseline --lab-id <lab_id>`.
 This per-run baseline is created once, cannot overwrite an existing baseline,
 and is checked by every later gate. Never edit the release frozen hashes or
-recapture the baseline to accept a change. If a later comparison names a
-changed protected file, stop and report that foundation defect. The current-run blocker
-current-Lab lesson is the only planned baseline exclusion.
+recapture the baseline to accept a change. If a later comparison reports unregistered drift, reconcile it with the recorded repair history before continuing. The recovery command may append the current lab's blocker lesson.
 
 For a maintainer-repaired pre-scaffold Gate 4 run, follow the compatibility
 receipt rules in `Policies/reuse-policy.md`. Preserve the original baseline,
@@ -170,7 +168,7 @@ finish before any target-domain code is added:
 3. call the Common desktop pointer/drag and approved XR adapters as one
    functionally equivalent input path, plus object state, status,
    telemetry, assist, lifecycle, and replacement-spawn APIs required by the
-   design; do not copy or rewrite Common source;
+   design. Keep Common implementations in their installed package, registering any repair before editing;
 4. build a neutral validation unit in the new Lab scene containing the approved
    room with active floor/wall/roof geometry, the complete XR Interaction Setup
    (not a bare XR Origin), XR Device
@@ -202,9 +200,7 @@ record `gate5_foundation` again without changing files. The content-bound
 `gate5_foundation`, `domain_slice`, and `domain_compile` evidence must all be
 fresh and passing before approval.
 
-The protected source and its generated copy are immutable. If either requires
-a change, stop Gate 5 and report a foundation defect. Domain code must be added
-beside the foundation, never inside it.
+Preserve the source. For a defect in the materialized implementation, register the affected scripts under the Builder workflow's shared repair procedure, then retest. Add domain code beside the foundation.
 If EditMode tests are part of the evidence, the Agent must identify
 `Window > General > Test Runner`, the **EditMode** tab, the exact current test
 assembly and expected test list/count, **Run Selected**, and the required
@@ -262,9 +258,7 @@ python Tools/labflow/labflow.py retrospective --lab-id <lab_id> --kind <code|log
 ```
 
 Classify ownership and diagnose the earliest root cause. Repair current-Lab output
-within authorization, then rerun the failed check. Protected-foundation defects
-still require maintainer repair; automatic recovery grants no permission to edit
-sources, hashes, policies or baselines. Record their diagnosis and remain blocked.
+within authorization, then rerun the failed check. Register eligible run-local shared script changes as described in the Builder workflow and record the actual retest. For fixes that require a change to a protected release source, policy or baseline, report the evidence and wait for maintenance.
 Do not switch gates, self-approve, or invent passing evidence to leave recovery.
 
 After the fix is verified, record any required passed evidence and run:
@@ -312,6 +306,9 @@ check; do not record an older observation against newer files. Before user appro
 both must match the current content, including Unity .meta, project/package settings
 and reusable foundation. Recording one check never refreshes the other. Approval
 uses that verified digest rather than relabelling a new version as accepted.
+Gate 6, Gate 8 and accepted-build status also recheck the compiled Gate 5
+Foundation against its import record and any verified run-local repair receipts.
+Restore a missing copy or finish and retest a registered repair before archiving.
 Old unbound flags cannot pass. Semantic user replies such as `继续` remain sufficient
 after the result is ready and presented; no new gate or fixed approval phrase exists.
 

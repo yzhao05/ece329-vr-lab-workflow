@@ -213,6 +213,7 @@ function drawBuilder(b) {
   const recheck = b?.stage === "acceptance_revalidation" ? 6 :
     b?.stage === "handbooks_revalidation" ? 8 : null;
   const current = recheck ?? b?.current_gate;
+  const blocked = b?.stage === "blocker_recovery";
   const approved = Array.isArray(b?.approved_gates) ? new Set(b.approved_gates) : null;
   find("builder").textContent = !b ? t("Waiting for a Builder workspace","等待构建工作区") :
     b.stage === "workspace_missing" ? t("Original Builder workspace missing", "原 Builder 工作区缺失，待恢复") :
@@ -222,11 +223,12 @@ function drawBuilder(b) {
     b.retrospective_pending ? t("Gate 8 · Accepted, retrospective pending", "Gate 8 · 验收通过，待归档复盘") :
     b.upload_pending ? t("Gate 8 · Accepted, upload folders pending", "Gate 8 · 验收通过，上传副本待整理") :
     b.workflow_complete ? t("Build complete","构建已完成") : current == null ? t("Check Builder status","需要核对 Builder 状态") :
-    "Gate " + current + " · " + label(stages.builder.find(g => g.gate === current)?.title || b.current_gate_name || "") + (b.accepted ? t(" · Scene accepted"," · 场景已验收") : "");
+    "Gate " + current + " · " + label(stages.builder.find(g => g.gate === current)?.title || b.current_gate_name || "") +
+      (blocked ? t(" · Blocked", " · 受阻") : b.accepted ? t(" · Scene accepted"," · 场景已验收") : "");
   find("gates").replaceChildren(...stages.builder.map(g => {
     const active = current === g.gate && !b.workflow_complete && !b.retrospective_pending && !b.upload_pending;
     const invalidated = recheck !== null && g.gate >= recheck;
-    const status = active && invalidated ? t("Needs revalidation", "待重新验证") : active ? (b.gate_ready_for_approval ? "待确认" : "进行中") :
+    const status = active && blocked ? t("Blocked", "受阻") : active && invalidated ? t("Needs revalidation", "待重新验证") : active ? (b.gate_ready_for_approval ? "待确认" : "进行中") :
       !invalidated && (b?.workflow_complete || (approved ? approved.has(g.gate) : current != null && g.gate < current)) ? "已确认" : "待开始";
     return row("Gate " + g.gate + " · " + label(g.title), status, active);
   }));
@@ -252,8 +254,8 @@ async function read(path) {
   return response.json();
 }
 function errorStatus() {
-  return previous ? t("Refresh interrupted. Showing the last update.","更新暂时中断，显示最近一次进度。") :
-    t("Could not read this design.","无法读取该设计的进度。");
+  return previous || standalone ? t("Refresh interrupted. Showing the last update.","更新暂时中断，显示最近一次进度。") :
+    t("Could not read workflow progress.","无法读取工作流进度。");
 }
 async function refresh() {
   try {

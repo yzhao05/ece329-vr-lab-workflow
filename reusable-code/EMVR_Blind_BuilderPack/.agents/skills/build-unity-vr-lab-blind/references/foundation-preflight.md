@@ -21,8 +21,8 @@ Complete this preflight before creating or changing Lab C#.
 4. Require `com.emvr.lab-common` to resolve to
    `UnityProject/LocalPackages/com.emvr.lab-common`.
 5. If the legacy root Common mirror exists, require its full directory hash to
-   match the canonical package. A mismatch is a user-owned foundation defect.
-   Also require Common and ApprovedAssets to match the full-tree SHA-256 values
+   match the canonical package at initial Gate 0 baseline capture. On later checks the updated verifier accounts for registered repairs in this run's installed copy. Investigate any unexplained difference.
+   At initial verification also require Common and ApprovedAssets to match the full-tree SHA-256 values
    in `Policies/pack-inventory.json`; file count/size alone is insufficient.
 6. Require Unity MCP, its OpenUPM registry, `UNITY_MCP_READY`, and active MCP
    NuGet DLLs under `UnityProject/Assets` to be absent.

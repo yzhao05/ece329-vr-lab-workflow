@@ -404,6 +404,11 @@ def test_open_first_and_bind_only_this_design(tmp_path):
         published.write_bytes(old_snapshot)
         assert get(url, f"data/{key}.json")["revision"] == turn["revision"]
         assert json.loads(published.read_bytes())["revision"] == turn["revision"]
+        published.write_bytes(b'{"revision":')
+        restored = get(url, f"data/{key}.json")
+        assert (restored["design_id"], restored["revision"]) == (key, turn["revision"])
+        published.write_text(json.dumps({**restored, "design_id": "design_other"}), encoding="utf-8")
+        assert get(url, f"data/{key}.json")["design_id"] == key
         other = cli(tmp_path, "create", "传播方向")["design_id"]
         assert other != key and get(url, "data/latest.json")["design_id"] == other
         assert get(url, "_session/" + token) == {"design_id": key}

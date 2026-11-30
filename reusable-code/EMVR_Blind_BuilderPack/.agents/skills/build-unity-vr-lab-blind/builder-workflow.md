@@ -129,8 +129,18 @@ Treat a failed boundary check as a blocker. Do not weaken the check to proceed.
 Read [references/foundation-preflight.md](references/foundation-preflight.md)
 and finish its dependency checks before writing any Lab C#.
 
-## Keep the workflow foundation read-only
-During a rebuild, never modify the Builder Pack's workflow foundation:
+## Repair a shared script in this run
+
+After capture of the Gate 0 baseline and before Gate 6 acceptance, the agent may repair existing implementation scripts compiled by Unity in this run. Eligible paths are `.cs` files under `UnityProject/LocalPackages/com.emvr.lab-common/{Runtime,Editor}/` and the current lab's materialized `UnityProject/Assets/Generated/<lab_id>/Gate5Foundation/{Runtime,Editor}/`. Tests and validators remain protected. Use the run workspace and lab ID that own these files. In the unified workflow, run the following from the distribution root with the project interpreter:
+
+1. Identify the failing behavior and the files responsible. Before editing, run `python emvr-lab-workflow/scripts/builder.py "PACK" begin-shared-repair --lab-id LAB_ID --file "path/relative/to/PACK.cs" --problem "observed failure"`. Repeat `--file` for each affected implementation file.
+2. Modify the registered copies, recompile in Unity, and repeat the failing action or targeted test. Keep the repair open while the check fails. If verification needs student input, ask for the exact Unity observation.
+3. After the retest passes, run `python emvr-lab-workflow/scripts/builder.py "PACK" finish-shared-repair --lab-id LAB_ID --retest "steps performed and observed passing result"`. Resolve any related blocker with its evidence, repeat affected gate checks, and continue the current gate. To abandon the repair, restore all registered files to their exact pre-edit bytes, then run `python emvr-lab-workflow/scripts/builder.py "PACK" cancel-shared-repair --lab-id LAB_ID`.
+
+Gate 8 delivers the review archive with the Markdown repair report. The maintainer reviews the originals, revised bytes and retest evidence to decide whether to merge a change into a release. Continue to use the normal gate approval sequence. When resuming a frozen older pack, invoke the updated distribution's boundary verifier with `-BuilderRoot "PACK"` and its Gate 5 materializer with `--builder-root "PACK" --lab-id LAB_ID`.
+
+## Preserve the workflow foundation
+During a rebuild, preserve the following protected inputs:
 
 - `.gitattributes`, `.gitignore`, `AGENTS.md`, `.agents/`, `Policies/`, and `Tools/`;
 - `LocalPackages/`, `ApprovedAssets/`, and `KnowledgeBase/`;
@@ -140,7 +150,7 @@ During a rebuild, never modify the Builder Pack's workflow foundation:
   `UnityProject/Assets/ApprovedReuse/`, `UnityProject/Assets/Plugins/`, and any
   other pre-existing cross-Lab implementation.
 
-Write only the current `LabSpecs/<lab_id>/`, its five non-example contracts,
+In addition to registered shared-script repairs, write only the current `LabSpecs/<lab_id>/`, its five non-example contracts,
 Lab-specific Unity files declared in its implementation handoff, and
 `BuildEvidence/<lab_id>/`. Approved assets may be copied only through
 `scripts/import_approved_asset_closure.py` into
@@ -151,26 +161,21 @@ Category A/B/C resources without changing their source.
 `labflow new` creates `LabSpecs/<lab_id>/source-references.json` from the
 protected catalog and locks its SHA-256 in `workflow_state.json`. This manifest
 transfers references to the original reusable code/assets without altering
-their content. Treat both the referenced sources and this generated manifest
-as immutable after creation. Persist only repository-relative POSIX paths; do
+their content. Preserve the source catalog, the generated manifest and the baseline originals. For an eligible installed script, record and verify its run-local repair using the procedure above. Persist only repository-relative POSIX paths; do
 not write drive letters, UNC paths, or any machine-specific absolute path into
 Lab code, contracts, scenes, specifications, or evidence.
 
 The only reusable C# foundation-copy mechanism is the Gate 5 materializer. It verifies
 and copies `ReusableFoundation/Gate5MinimalSlice/Source/` byte-for-byte into
 `UnityProject/Assets/Generated/<lab_id>/Gate5Foundation/` and records its
-manifest. Both the protected source and this generated copy are immutable to
-the Builder Agent. Do not hand-copy, patch, rename, fork, or rewrite either.
-Lab-specific domain code must call or compose around these assemblies from
-separate declared output paths. If they need a change, use the foundation
-defect report and wait for the user.
+manifest. Preserve its source and captured hashes. For a defect in an eligible materialized implementation script, register a run-local repair before editing. Keep lab-specific domain code in separate declared output paths.
 The controlled knowledge-write exception is automatic blocker recovery at any
 gate. `labflow retrospective --resolve` appends verified lessons only to the
 current run's root-level lesson; earlier entries and all other lessons stay read-only.
 Incident records live under `BuildEvidence/<lab_id>/blocker-retrospectives/`.
 Follow `references/workflow-gates.md` for entry, verification and resolution.
 
-When a protected resource is defective or insufficient:
+When a defect requires a change outside the registered shared-script repair scope:
 
 1. keep the current gate and automatically open a protected-foundation retrospective;
 2. report the affected protected path, direct evidence, rebuild impact, and the
@@ -300,7 +305,7 @@ Always plan to reuse the mandatory room and verified XR baselines:
 
 Record these sources and their intended generated paths in the Brief/design,
 using `LabSpecs/<lab_id>/source-references.json` as the binding to the original
-read-only sources. The referenced bytes must remain unchanged. Resolve paths
+original sources. For a repaired installed script, check the original and registered replacement. Resolve paths
 from the current Builder Pack root rather than copying an absolute path from a
 different machine.
 but do not copy them during Gate 1. The actual imports belong to Gate 5 so one response
@@ -502,8 +507,7 @@ Implement under `UnityProject/Assets`. Reuse Category A directly. For Category
 B, extract only the generic responsibility, decouple Lab-specific names and
 answers into the current Lab's declared output, add validation, and record
 provenance. Never edit the Category B source. Use Category C only for reasoning
-and debugging. If a change belongs in Common or another protected reusable
-resource, report it as a foundation defect and wait for the user.
+and debugging. For a shared implementation defect, follow the run-local repair procedure above. Report changes outside its scope to the maintainer.
 
 Keep target physics, presets, steps, rubric rules, and report questions in the
 new Lab. Do not move them into Common. Never hand-edit `.unity` YAML and never
@@ -526,8 +530,8 @@ or accept a partially initialized scene.
 Clear the Console and compile once, then diagnose the earliest root error before
 later cascades. Classify ownership before editing:
 
-- package resolution, assembly availability, Common source, shared assets, or
-  project settings: report a protected-foundation blocker;
+- an eligible shared implementation script: register the repair in the run workspace, edit the registered copy, and retest the original failure;
+- package resolution, assembly definitions in the shared package, shared assets, or project settings: report a protected-foundation blocker;
 - Lab-specific `asmdef`, namespace/import, API call, type mismatch, event
   signature, Editor/runtime boundary, or lifecycle code: fix the current Lab
   output directly and rerun the current gate compile check;
@@ -614,8 +618,8 @@ permission to start it. Failed evidence/contract commands open it automatically;
 for other observed blockers invoke `retrospective --kind ... --note ...` immediately.
 Diagnose, repair within ownership, verify, and resolve with verified lessons, then
 return to the same gate. Do not advance or approve a gate during unresolved recovery.
-Normal pending evidence is not a failure. Protected repairs remain maintainer-owned.
-When this pack is run through the unified skill, prepare the run retrospective before requesting joint Gate 8 approval. Record the user's approval with the delivery root’s `emvr-lab-workflow/scripts/builder.py` as described in the unified Skill, passing the draft via `--notes`. Check the returned `knowledge_update`, `newcode` and `newknowledge` before reporting delivery. If publication is pending, retry with the recorded approval. Blocker retrospectives remain in the run's evidence directory. At Gate 8 the host agent prepares both upload folders from the accepted project and this run’s knowledge updates. Check the build dependencies and give the user both local paths. The user uploads the folders. If preparation fails after acceptance, resume with the unified skill’s `prepare-upload` command.
+Distinguish pending evidence from an observed failure. The maintainer reviews run-local shared-script changes for possible release after delivery.
+When this pack is run through the unified skill, prepare the run retrospective before requesting joint Gate 8 approval. Record the user's approval with the delivery root’s `emvr-lab-workflow/scripts/builder.py` as described in the unified Skill, passing the draft via `--notes`. Check the returned `knowledge_update`, `repair_updates`, `shared_repair_files`, `newcode` and `newknowledge` before reporting delivery. If publication is pending, retry with the recorded approval. Blocker retrospectives remain in the run's evidence directory. At Gate 8 the host agent prepares both upload folders from the accepted project and this run’s knowledge updates. Check the build dependencies and give the user both local paths. The user uploads the folders. If preparation fails after acceptance, resume with the unified skill’s `prepare-upload` command.
 
 
 ## Gate 8: Lab Manual generation after experiment acceptance

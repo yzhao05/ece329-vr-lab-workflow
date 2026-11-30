@@ -569,6 +569,24 @@ def protected_baseline_relative_path(lab_id: str) -> Path:
     return Path("BuildEvidence") / lab_id / "gate0-protected-baseline.json"
 
 
+def repair_tools():
+    # Also used by the current dispatcher when validating a previously frozen pack.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("emvr_shared_repairs", Path(__file__).with_name("shared_repairs.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def shared_changes(root: Path, lab_id: str):
+    folder = root / "BuildEvidence" / lab_id / "shared-repairs"
+    if not fs_exists(folder):
+        return {}
+    if fs_exists(folder / ".pending"):
+        raise ValueError("Pending shared implementation repair: finish the retest before gate approval.")
+    return {item["path"]: item for record in repair_tools().verified_repairs(root, lab_id) for item in record["files"]}
+
+
 def protected_baseline_exclusions(lab_id: str) -> tuple[str, ...]:
     # Blocker recovery owns this one current-run lesson. It must not invalidate
     # the run baseline, while all pre-existing and cross-Lab lessons stay frozen.
@@ -754,6 +772,18 @@ def protected_baseline_errors(root: Path, state: dict[str, Any]) -> list[str]:
     expected_files, maintenance_errors = maintained_protected_files(root, state, baseline_files)
     if maintenance_errors:
         return maintenance_errors
+    try:
+        repairs = shared_changes(root, lab_id)
+    except (ValueError, OSError) as error:
+        return [str(error)]
+    for relative, change in repairs.items():
+        if relative.startswith("UnityProject/LocalPackages/"):
+            mirror = relative.removeprefix("UnityProject/")
+            if (relative not in expected_files or mirror not in expected_files
+                    or expected_files[relative]["sha256"] != expected_files[mirror]["sha256"]):
+                return [f"Shared implementation does not match its original Gate 0 package: {relative}"]
+            expected_files[relative] = {"sha256": change["after_sha256"].upper(),
+                                        "size": os.stat(native_path(root / relative)).st_size}
     # Verify bytes even if size/mtime match. An approved replacement is a new
     # exact hash expectation, never an exclusion from subsequent checks.
     current = collect_protected_files(
@@ -1058,6 +1088,12 @@ def foundation_errors(root: Path) -> list[str]:
     )
     inventory_path = root / "Policies" / "pack-inventory.json"
     if canonical_package_json.exists() and inventory_path.exists():
+        inventory_common = canonical_common
+        if any((root / "BuildEvidence").glob("*/shared-repairs")):
+            try:
+                inventory_common = repair_tools().inventory_common(root)
+            except (ValueError, OSError) as error:
+                errors.append(str(error))
         inventory = read_json(inventory_path)
         common_inventory = inventory.get("sections", {}).get(
             "UnityProject/LocalPackages/com.emvr.lab-common", {}
@@ -1066,10 +1102,10 @@ def foundation_errors(root: Path) -> list[str]:
         if expected_hash and file_sha256(canonical_package_json) != expected_hash:
             errors.append("Canonical Common package.json differs from the frozen inventory")
         expected_digest = common_inventory.get("directory_digest_sha256")
-        if expected_digest and directory_digest(canonical_common) != expected_digest:
+        if expected_digest and directory_digest(inventory_common) != expected_digest:
             errors.append("Canonical Common directory differs from the frozen inventory")
         legacy_common = root / "LocalPackages" / "com.emvr.lab-common"
-        if legacy_common.exists() and directory_digest(legacy_common) != directory_digest(canonical_common):
+        if legacy_common.exists() and directory_digest(legacy_common) != directory_digest(inventory_common):
             errors.append("Duplicate Common packages have drifted")
         approved_inventory = inventory.get("sections", {}).get("ApprovedAssets", {})
         expected_approved_digest = approved_inventory.get("directory_digest_sha256")
@@ -1095,8 +1131,8 @@ def require_foundation(root: Path) -> None:
     if errors:
         details = "\n".join(f"- {error}" for error in errors)
         raise RuntimeError(
-            "Builder foundation preflight failed. Stop and report this to the user; "
-            f"do not repair it during the Lab rebuild.\n{details}"
+            "Builder foundation preflight failed. Identify the affected owner and correct "
+            f"eligible run-local code through the shared repair workflow before retrying.\n{details}"
         )
 
 
@@ -1114,18 +1150,22 @@ def gate5_foundation_source_errors(root: Path) -> list[str]:
     foundation = root / "ReusableFoundation" / "Gate5MinimalSlice"
     source_root = foundation / "Source"
     manifest_path = foundation / "manifest.json"
-    if not manifest_path.exists():
+    if not manifest_path.is_file():
         return ["Gate 5 reusable foundation manifest is missing."]
     try:
         manifest = read_json(manifest_path)
-    except RuntimeError as error:
+    except (RuntimeError, OSError, UnicodeError) as error:
         return [str(error)]
-    entries = manifest.get("files", [])
-    if not entries:
+    entries = manifest.get("files") if isinstance(manifest, dict) else None
+    if not isinstance(entries, list) or not entries:
         return ["Gate 5 reusable foundation manifest has no files."]
     listed_paths: set[str] = set()
     for entry in entries:
-        relative = Path(str(entry.get("path", "")))
+        if (not isinstance(entry, dict) or not isinstance(entry.get("path"), str)
+                or not isinstance(entry.get("sha256"), str)):
+            errors.append("Gate 5 reusable foundation manifest contains an invalid file entry.")
+            continue
+        relative = Path(entry["path"])
         normalized = relative.as_posix()
         if normalized in listed_paths:
             errors.append(f"Gate 5 foundation manifest contains a duplicate path: {normalized}")
@@ -1155,9 +1195,12 @@ def gate5_materialization_errors(root: Path, lab_id: str) -> list[str]:
     errors = gate5_foundation_source_errors(root)
     if errors:
         return errors
+    try:
+        repairs = shared_changes(root, lab_id)
+    except (ValueError, OSError) as error:
+        return [str(error)]
     manifest_path = root / "ReusableFoundation" / "Gate5MinimalSlice" / "manifest.json"
     manifest = read_json(manifest_path)
-    source_root = manifest_path.parent / "Source"
     destination_root = (
         root / "UnityProject" / "Assets" / "Generated" / lab_id / "Gate5Foundation"
     )
@@ -1167,7 +1210,12 @@ def gate5_materialization_errors(root: Path, lab_id: str) -> list[str]:
             "Gate 5 foundation import evidence is missing; run materialize_gate5_foundation.py."
         )
         return errors
-    evidence = read_json(evidence_path)
+    try:
+        evidence = read_json(evidence_path)
+    except (RuntimeError, OSError, UnicodeError) as error:
+        return [f"Cannot read Gate 5 foundation import evidence: {error}"]
+    if not isinstance(evidence, dict):
+        return ["Gate 5 foundation import evidence must be a JSON object."]
     if evidence.get("lab_id") != lab_id:
         errors.append("Gate 5 foundation import evidence has the wrong lab_id.")
     if evidence.get("source_manifest") != manifest_path.relative_to(root).as_posix():
@@ -1176,20 +1224,29 @@ def gate5_materialization_errors(root: Path, lab_id: str) -> list[str]:
         errors.append("Gate 5 foundation evidence has a stale source-manifest hash.")
     if evidence.get("copy_mode") != "byte_for_byte_read_only":
         errors.append("Gate 5 foundation evidence has the wrong copy mode.")
-    recorded = {item.get("destination"): item for item in evidence.get("files", [])}
+    records = evidence.get("files")
+    if not isinstance(records, list) or not all(
+        isinstance(item, dict) and isinstance(item.get("destination"), str) for item in records
+    ):
+        return errors + ["Gate 5 foundation import evidence contains an invalid file list."]
+    recorded = {item["destination"]: item for item in records}
+    if len(recorded) != len(records):
+        errors.append("Gate 5 foundation import evidence contains a duplicate destination.")
     for entry in manifest.get("files", []):
         relative = Path(entry["path"])
-        source = source_root / relative
         destination = destination_root / relative
         destination_relative = destination.relative_to(root).as_posix()
-        if not destination.exists():
-            errors.append(f"Gate 5 foundation copy is missing: {destination_relative}")
-            continue
-        if file_sha256(destination) != file_sha256(source):
-            errors.append(f"Gate 5 foundation copy was modified: {destination_relative}")
-        item = recorded.get(destination_relative)
+        item = recorded.pop(destination_relative, None)
         if item is None or item.get("sha256") != entry["sha256"]:
             errors.append(f"Gate 5 foundation provenance is missing/mismatched: {destination_relative}")
+        if not destination.is_file():
+            errors.append(f"Gate 5 foundation copy is missing: {destination_relative}")
+            continue
+        expected = repairs.get(destination_relative, {}).get("after_sha256", entry["sha256"]).upper()
+        if file_sha256(destination) != expected:
+            errors.append(f"Gate 5 foundation copy was modified: {destination_relative}")
+    for extra in sorted(recorded):
+        errors.append(f"Gate 5 foundation evidence contains an unlisted destination: {extra}")
     expected_non_meta = {Path(entry["path"]).as_posix() for entry in manifest.get("files", [])}
     actual_non_meta = {
         path.relative_to(destination_root).as_posix()
@@ -1553,6 +1610,13 @@ def require_current_state_schema(state: dict[str, Any]) -> None:
 
 def gate5_lab_output_digest(root: Path, lab_id: str) -> str:
     included: list[Path] = []
+    # Bind validation to each published patch. With no repairs this preserves
+    # the exact historical Gate 5/6 digest for existing experiments.
+    evidence = root / "BuildEvidence" / lab_id / "shared-repairs"
+    if fs_exists(evidence):
+        for repair in repair_tools().verified_repairs(root, lab_id, check_current=False):
+            included.append(evidence / f"{repair['sequence']:04d}" / "receipt.json")
+            included.extend(root / item["path"] for item in repair["files"])
     lab_spec = root / "LabSpecs" / lab_id
     if lab_spec.exists():
         included.extend(
@@ -2108,11 +2172,11 @@ restricted old-Lab implementation details and answers.
 ## Gate 5 reusable foundation plan
 
 - Protected source: `ReusableFoundation/Gate5MinimalSlice/`
-- Immutable generated copy: `Assets/Generated/{lab_id}/Gate5Foundation/`
+- Run-local compiled copy: `Assets/Generated/{lab_id}/Gate5Foundation/`
 - Foundation test assembly: `EMVR.ReusableFoundation.Gate5.Tests` (3 EditMode tests)
 - Common components called by the Lab beside this copy:
 - Neutral button/spawn/visibility scene check and expected evidence:
-- Domain code remains separate; protected source/copy edits: forbidden
+- Keep domain code separate. Preserve original sources and record any verified shared implementation repair in the compiled copy.
 
 ## Game View layout
 
@@ -2565,7 +2629,7 @@ def design_readiness_errors(root: Path, lab_id: str) -> list[str]:
     if "ReusableFoundation/Gate5MinimalSlice" not in content:
         errors.append("design.md does not identify the protected Gate 5 reusable foundation")
     if f"Assets/Generated/{lab_id}/Gate5Foundation/" not in content:
-        errors.append("design.md does not identify the immutable Gate 5 foundation copy path")
+        errors.append("design.md does not identify the run-local Gate 5 foundation copy path")
     expected_import_root = f"Assets/Generated/{lab_id}/ApprovedDependencies/"
     if expected_import_root not in content:
         errors.append(f"design.md does not identify the current-Lab approved import root: {expected_import_root}")
@@ -2589,7 +2653,8 @@ def design_readiness_errors(root: Path, lab_id: str) -> list[str]:
     return errors
 
 
-def gate_readiness_errors(root: Path, state: dict[str, Any], gate: int) -> list[str]:
+def gate_readiness_errors(root: Path, state: dict[str, Any], gate: int, *,
+                          materialization_errors: list[str] | None = None) -> list[str]:
     lab_id = state["lab_id"]
     if gate not in GATE_NAMES:
         return [f"Unsupported gate: {gate}"]
@@ -2647,8 +2712,11 @@ def gate_readiness_errors(root: Path, state: dict[str, Any], gate: int) -> list[
         if evidence.get("domain_compile") != "passed":
             missing.append("Unity domain-slice compile evidence has not passed with a clean Console.")
         return missing
+    if gate in (6, 8):
+        missing = (gate5_materialization_errors(root, lab_id) if materialization_errors is None
+                   else list(materialization_errors))
     if gate == 6:
-        missing = gate6_evidence_freshness_errors(root, state)
+        missing.extend(gate6_evidence_freshness_errors(root, state))
         missing.extend(contract_validation_freshness_errors(root, state))
         missing.extend(input_confirmation_errors(root, state))
         if evidence.get("compile") != "passed":
@@ -2657,7 +2725,6 @@ def gate_readiness_errors(root: Path, state: dict[str, Any], gate: int) -> list[
             missing.append("Unity scene-build/validation evidence has not passed.")
         return missing
     if gate == 8:
-        missing = []
         for prior in GATE_SEQUENCE[:-1]:
             if not gate_is_approved(state, prior):
                 missing.append(f"Gate {prior} is not approved.")
@@ -2989,8 +3056,9 @@ Unity beginner handoff requirements:
     "<observed evidence>"`. At Gate 5, first run
     the mandatory-room importer, then
     `python .agents/skills/build-unity-vr-lab-blind/scripts/materialize_gate5_foundation.py
-    --lab-id {lab_id}`. Do not edit either the protected source or the generated
-    immutable copy. Run the exact three `EMVR.ReusableFoundation.Gate5.Tests`
+    --lab-id {lab_id}`. Preserve the original source. If an implementation defect
+    affects this run, register, fix and retest the eligible compiled copy using the
+    shared repair workflow. Run the exact three `EMVR.ReusableFoundation.Gate5.Tests`
     EditMode tests and a neutral button/spawn/visibility scene check, then record
     `--gate5-foundation passed`. Only after that foundation checkpoint passes,
     implement and record the smallest domain slice and its clean compile. Then
@@ -3045,7 +3113,7 @@ def derived_stage(state: dict[str, Any]) -> str:
 
 def next_action(root: Path, state: dict[str, Any]) -> str:
     if state.get("blocker_recovery", {}).get("active"):
-        return "Automatically handle the active blocker retrospective: diagnose, repair within ownership, verify, record lessons, then return to the same gate. No separate user approval is needed for recovery; protected repairs remain maintainer-owned."
+        return "Diagnose and retest the current lab output or an eligible run-local shared implementation, record the repair, then verify the blocker at the same gate."
     if workflow_is_complete(state):
         if gate_readiness_errors(root, state, 8):
             return "Previously accepted content or handbooks changed. Reopen acceptance for Lab changes, or reopen-handbooks for document changes; revalidate and obtain renewed user confirmation."
@@ -3068,7 +3136,7 @@ def next_action(root: Path, state: dict[str, Any]) -> str:
             )
         return "Complete the safe prior-lessons review, or report any protected-baseline blocker shown above."
     if protected_baseline_errors(root, state) or source_reference_errors(root, state):
-        return "Stop and report the protected run integrity errors to the maintainer; preserve the original Gate 0 baseline."
+        return "Stop gate progression and inspect the reported integrity errors. Finish any pending run-local repair and retest it. Escalate changes to frozen originals and preserve the Gate 0 baseline."
     return {
         1: "Complete the Brief interview and Brief file in one work package, then submit it once for approval.",
         2: "Complete and validate all five contracts in one work package, then submit Gate 2 once for approval.",
@@ -3121,18 +3189,20 @@ def command_status(args: argparse.Namespace) -> int:
     errors, warnings, _bundle = validate_contracts(root, lab_id)
     gate = current_gate(state)
     acceptance_recorded = gate_is_approved(state, 6)
-    accepted = acceptance_recorded
     acceptance_errors = []
+    materialization_errors = None
     if acceptance_recorded:
+        materialization_errors = gate5_materialization_errors(root, lab_id)
+        acceptance_errors.extend(materialization_errors)
         try:
             manual_tools().accepted_digest(root, state, type("ManualFlow", (), {
                 "gate_is_approved": staticmethod(gate_is_approved),
                 "gate5_lab_output_digest": staticmethod(gate5_lab_output_digest)}))
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
-            accepted = False
             acceptance_errors.append(str(error))
+    accepted = acceptance_recorded and not acceptance_errors
     workflow_complete = workflow_is_complete(state)
-    readiness = gate_readiness_errors(root, state, gate)
+    readiness = gate_readiness_errors(root, state, gate, materialization_errors=materialization_errors)
     workflow_complete = workflow_complete and accepted and not readiness
     stage = derived_stage(state)
     if not state.get("blocker_recovery", {}).get("active"):

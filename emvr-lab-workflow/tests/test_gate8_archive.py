@@ -55,6 +55,10 @@ def test_gate8_approval_publishes_recap_and_recovers_after_write_failure(tmp_pat
     target = tmp_path / "knowledge/newknowledge" / folder / (fingerprint + ".md")
     repair_draft = pack / "BuildEvidence/test_lab/approval-turns/self-repairs.md"
     repair_draft.write_text("Fixed the script and reran compilation.", encoding="utf-8")
+    shared_bundle = b"previously verified source archive" if linked else b""
+    if linked:
+        monkeypatch.setattr(workspace, "shared_repair_bundle",
+                            lambda *_: (shared_bundle, "Shared reader fix; regression verified."))
     with pytest.raises(OSError, match="native save interrupted"):
         workspace.approve_user_gate(*args, notes)
     assert not status["workflow_complete"] and not target.exists()
@@ -74,6 +78,9 @@ def test_gate8_approval_publishes_recap_and_recovers_after_write_failure(tmp_pat
     assert target.exists() == (not linked)
     pending = workspace.unified_builder_status(pack, status.copy())
     assert pending["retrospective_pending"] and not pending["workflow_complete"]
+    # Publication resumes from the frozen evidence even if the working files
+    # become unavailable after native approval.
+    monkeypatch.setattr(workspace, "shared_repair_bundle", lambda *_: pytest.fail("Re-read after acceptance"))
     workspace.approve_user_gate(*args)
     workspace.approve_user_gate(*args)
     assert calls == ["approve-gate", "approve-gate"]
@@ -85,3 +92,18 @@ def test_gate8_approval_publishes_recap_and_recovers_after_write_failure(tmp_pat
     assert report.parent == tmp_path / "knowledge/newknowledge/self-repairs/test_lab"
     assert "Fixed the script and reran compilation." in report.read_text(encoding="utf-8")
     assert list(report.parent.glob("*.md")) == [report]
+    if linked:
+        archive, = complete["shared_repair_files"]
+        assert (tmp_path / archive).read_bytes() == shared_bundle
+        assert Path(archive).name in report.read_text(encoding="utf-8")
+    else:
+        assert complete["shared_repair_files"] == []
+    saved = report.read_bytes()
+    report.unlink()
+    waiting = workspace.unified_builder_status(pack, status.copy())
+    assert waiting["retrospective_pending"] and not waiting["workflow_complete"]
+    with pytest.raises(ValueError, match="Restore the accepted Gate 8 file"):
+        workspace.approve_user_gate(*args)
+    report.write_bytes(saved)
+    workspace.approve_user_gate(*args)
+    assert workspace.unified_builder_status(pack, status.copy())["workflow_complete"]

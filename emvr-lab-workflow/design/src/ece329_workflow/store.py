@@ -96,6 +96,8 @@ class InMemorySessionStore:
 
     def save(self, session: DesignSession, expected_revision: int | None = None) -> None:
         with self._lock:
+            now = time.time()
+            self._discard_expired(now)
             existing = self._items.get(session.design_id)
             if expected_revision is not None and (
                 existing is None or existing.revision != expected_revision
@@ -107,7 +109,7 @@ class InMemorySessionStore:
                 )
             session._store_snapshot = _session_payload(session)
             self._items[session.design_id] = deepcopy(session)
-            self._updated_at[session.design_id] = time.time()
+            self._updated_at[session.design_id] = now
 
     def delete(self, design_id: str) -> None:
         with self._lock:

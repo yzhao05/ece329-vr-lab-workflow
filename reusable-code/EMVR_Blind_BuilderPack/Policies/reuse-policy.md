@@ -37,7 +37,7 @@ project-setting roots for this run. The command is allowed only in Gate 0,
 refuses overwrite, and cannot be used to bless a failed release Boundary.
 All later gates compare current protected files against this Gate 0 snapshot and
 block on every unregistered change, addition or removal; verified maintainer
-receipts below provide only exact replacement hashes. The current Lab's
+receipts below provide only exact replacement hashes. An eligible run-local shared-script repair also records its original and verified replacement through the Builder workflow. Preserve the Gate 0 snapshot in both cases. The current Lab's
 `KnowledgeBase/rebuild-lessons/<lab_id>.md` is the sole planned exclusion
 because blocker recovery can append it; all older lessons remain protected.
 
@@ -331,7 +331,7 @@ Gate 5 foundation evidence, not assumed results.
 ## Category A: directly reusable
 
 These resources were validated as cross-Lab infrastructure and may be imported
-or called directly. They are user-owned, read-only inputs during a rebuild:
+or called directly. Their published sources are read-only. Eligible implementation scripts in the run's Unity copy can be repaired using the Builder workflow:
 
 - `UnityProject/LocalPackages/com.emvr.lab-common/` (canonical Common package)
 - `ApprovedAssets/`
@@ -356,11 +356,7 @@ The Gate 5 reusable foundation has stricter copy semantics than ordinary
 Category A assets. Run
 `.agents/skills/build-unity-vr-lab-blind/scripts/materialize_gate5_foundation.py`
 to verify its manifest and copy it byte-for-byte into
-`UnityProject/Assets/Generated/<lab_id>/Gate5Foundation/`. Both the protected
-source and the generated copy are immutable to the Builder Agent. The current
-Lab must call or compose around the copied assemblies and Common APIs; it may
-not fork, patch, rename, or hand-copy these helpers. Only domain code beside
-this layer is editable.
+`UnityProject/Assets/Generated/<lab_id>/Gate5Foundation/`. Keep the original source, tests, validators, manifest and metadata intact. For an implementation defect, use the [registered shared-script repair procedure](../.agents/skills/build-unity-vr-lab-blind/builder-workflow.md#repair-a-shared-script-in-this-run) on the eligible Runtime or Editor C# copy in this lab. Put domain code beside this layer.
 
 Mandatory reuse is defined by the active Skill reference
 `references/mandatory-reuse-matrix.md`. Universal Common responsibilities must
@@ -591,16 +587,14 @@ the maintainer may register its precise hash plan, retaining all prior receipts,
 approvals and evidence. It does not grant Gate 5 completion.
 
 The Builder Agent owns only the current Lab's generated specifications,
-non-example contracts, declared Lab-specific Unity output, and evidence. The
+non-example contracts, declared Lab-specific Unity output, registered shared-script repairs and evidence. The
 workflow infrastructure, repository `.gitattributes`/`.gitignore`, Skills, policies, tools, Common package, reusable
 code, models/assets, knowledge base, dependencies, project/package settings,
 templates, and pre-existing shared Unity files are protected foundation owned
 by the user.
 
 `ReusableFoundation/` is protected foundation. The controlled Gate 5 copy is
-generated output only in location/provenance terms; it remains immutable. A
-hash mismatch in either source or copy is a foundation blocker, not permission
-to regenerate, patch, or replace it manually.
+verified against the import manifest and any completed run-local shared-script repairs. Keep the original source intact. Investigate unregistered drift before continuing.
 
 The controlled exception is automatic blocker recovery at any active gate.
 `labflow retrospective` creates numbered incidents in
@@ -611,7 +605,7 @@ must match before extension; unowned files and earlier entries cannot be replace
 No user acceptance or separate Gate 10 approval is required to start recovery.
 See the Skill's `references/workflow-gates.md` for the full automatic subflow.
 
-When a protected item is incorrect or incomplete, the Agent must stop the
+When a protected item outside the run-local shared-script repair scope is incorrect or incomplete, the Agent must stop the
 current gate, open a protected-foundation retrospective, and report its path,
 evidence, impact, and the user action needed.
 It must not edit the item, weaken validation, introduce a local workaround,

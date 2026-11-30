@@ -1,14 +1,42 @@
+import hashlib
 import json
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import zipfile
 
 import pytest
 
 
-@pytest.mark.parametrize("linked", [False, True])
-def test_gate8_cli_creates_both_uploads_and_retries_without_approval(tmp_path, linked):
+def recorded_shared_repair(package, pack, lab):
+    helper = Path("reusable-code/EMVR_Blind_BuilderPack/Tools/labflow/shared_repairs.py")
+    (package / helper).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(Path(__file__).resolve().parents[2] / helper, package / helper)
+    sub = "LocalPackages/com.emvr.lab-common/Runtime/Reader.cs"
+    relative = "UnityProject/" + sub
+    evidence = pack / "BuildEvidence" / lab
+    sequence = evidence / "shared-repairs/0001"
+    before = b"class Reader {}\r\n"
+    after = b"// repaired\r\nclass Reader {}\r\n"
+    for path, data in ((pack / sub, before), (pack / relative, after),
+                       (sequence / "before" / relative, before), (sequence / "after" / relative, after)):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    receipt = {"schema": 1, "sequence": 1, "lab_id": lab, "gate": 5,
+               "problem": "Shared reader used the wrong default.", "retest": "Reader EditMode test passed.",
+               "files": [{"path": relative, "before_sha256": hashlib.sha256(before).hexdigest(),
+                          "after_sha256": hashlib.sha256(after).hexdigest()}]}
+    (sequence / "receipt.json").write_text(json.dumps(receipt))
+    baseline = evidence / "gate0-protected-baseline.json"
+    baseline.write_text(json.dumps({"lab_id": lab, "files": {sub: {"sha256": hashlib.sha256(before).hexdigest().upper()}}}))
+    (pack / "LabSpecs" / lab / "workflow_state.json").write_text(json.dumps({"protected_baseline": {
+        "path": baseline.relative_to(pack).as_posix(), "sha256": hashlib.sha256(baseline.read_bytes()).hexdigest().upper()}}))
+    return receipt, before, after
+
+
+@pytest.mark.parametrize(("linked", "manual_notes"), [(False, False), (True, True), (True, False)])
+def test_gate8_cli_creates_both_uploads_and_retries_without_approval(tmp_path, linked, manual_notes):
     scripts = tmp_path / "emvr-lab-workflow/scripts"
     shutil.copytree(Path(__file__).resolve().parents[1] / "scripts", scripts,
                     ignore=shutil.ignore_patterns("__pycache__"))
@@ -60,7 +88,9 @@ print(json.dumps(s))
     repairs_draft = pack / "BuildEvidence" / lab / "approval-turns/self-repairs.md"
     if linked:
         write(tmp_path / "knowledge/newknowledge" / recap, "Earlier build of this design")
-        write(repairs_draft, "Gate 4: corrected the lab script and verified compilation.\n")
+        receipt, before, after = recorded_shared_repair(tmp_path, pack, lab)
+        if manual_notes:
+            write(repairs_draft, "Gate 4: corrected the lab script and verified compilation.\n")
         write(tmp_path / "knowledge/newknowledge/self-repairs" / lab / "other-run.md", "Older repair")
     state = tmp_path / "private"
     prefix = [sys.executable, str(scripts / "builder.py"), "--state-dir", str(state), str(pack)]
@@ -92,6 +122,20 @@ print(json.dumps(s))
         # A later upload retry reads this run's accepted archive.
         repairs_draft.unlink(missing_ok=True)
     write(tmp_path / "knowledge/newknowledge/supplement.md", "this run")
+    if linked and manual_notes:
+        selected = Path(published["archive"]) / "Scripts/Lab.cs"
+        original = selected.read_bytes()
+        write(selected, "older archive")
+        failed = run(retry)
+        assert failed.returncode and "Gate 6 archive differs" in failed.stderr
+        selected.write_bytes(original)
+        report = tmp_path / pending["repair_updates"][0]
+        original = report.read_bytes()
+        write(report, "Updated after publication")
+        failed = run(retry)
+        assert failed.returncode and "Archived self-repair report changed" in failed.stderr
+        assert not list((state / "uploads" / lab).iterdir())
+        report.write_bytes(original.replace(b"\n", b"\r\n"))
     result = run(["prepare-upload", "--lab-id", lab] if linked else approve)
     assert result.returncode == 0, result.stderr
     delivery = json.loads(result.stdout)
@@ -116,10 +160,24 @@ print(json.dumps(s))
         [archived] = map(Path, delivery["repair_updates"])
         relative = archived.relative_to("knowledge/newknowledge")
         assert relative.parent == Path("self-repairs") / lab
-        assert (knowledge / relative).read_bytes() == (tmp_path / archived).read_bytes()
-        assert "corrected the lab script" in (knowledge / relative).read_text(encoding="utf-8")
+        assert hashlib.sha256((knowledge / relative).read_bytes()).hexdigest() == archived.stem
         expected_knowledge.add(relative)
+        [bundle] = map(Path, delivery["shared_repair_files"])
+        payload = bundle.relative_to("knowledge/newknowledge")
+        assert payload.parent == relative.parent
+        report = (knowledge / relative).read_text(encoding="utf-8")
+        assert ("corrected the lab script" in report) == manual_notes
+        assert all(value in report for value in (receipt["problem"], receipt["retest"], payload.name))
+        path = receipt["files"][0]["path"]
+        assert (code / version / path).read_bytes() == after
+        with zipfile.ZipFile(knowledge / payload) as archive:
+            assert json.loads(archive.read("0001/receipt.json")) == receipt
+            assert archive.read("0001/before/" + path) == before
+            assert archive.read("0001/after/" + path) == after
+        assert (knowledge / payload).read_bytes() == (tmp_path / bundle).read_bytes()
+        expected_knowledge.add(payload)
     else:
         assert delivery["repair_updates"] == []
+        assert delivery["shared_repair_files"] == []
     assert {p.relative_to(knowledge) for p in knowledge.rglob("*") if p.is_file()} == expected_knowledge
     assert (knowledge / recap).read_bytes() == (tmp_path / delivery["knowledge_update"]).read_bytes()

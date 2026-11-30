@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import re
 import shutil
@@ -68,6 +69,20 @@ def main() -> int:
         raise SystemExit("Invalid lab_id; use lowercase letters, digits, and underscores.")
 
     root = args.builder_root.resolve()
+    repairs = {}
+    repair_dir = root / "BuildEvidence" / args.lab_id / "shared-repairs"
+    if repair_dir.exists():
+        if (repair_dir / ".pending").exists():
+            raise SystemExit("Finish the pending shared implementation repair before verifying the foundation.")
+        verifier = Path(__file__).resolve().parents[4] / "Tools/labflow/shared_repairs.py"
+        spec = importlib.util.spec_from_file_location("emvr_shared_repairs", verifier)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        try:
+            repairs = {change["path"]: change["after_sha256"].upper()
+                       for record in module.verified_repairs(root, args.lab_id) for change in record["files"]}
+        except (ValueError, OSError) as error:
+            raise SystemExit(str(error)) from error
     active_gate = workflow_gate(root, args.lab_id)
     if (not args.verify_only and active_gate != 5) or (args.verify_only and active_gate < 5):
         raise SystemExit(
@@ -114,7 +129,8 @@ def main() -> int:
 
         destination = destination_root / relative
         if destination.exists():
-            if not destination.is_file() or sha256(destination) != actual_source_hash:
+            expected = repairs.get(destination.relative_to(root).as_posix(), actual_source_hash)
+            if not destination.is_file() or sha256(destination) != expected:
                 raise SystemExit(
                     "Refusing to overwrite a modified Gate 5 foundation copy: "
                     f"{destination.relative_to(root).as_posix()}"

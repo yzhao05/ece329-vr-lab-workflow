@@ -22,7 +22,4 @@ listener added through `UnityEventTools.AddPersistentListener` defaults to
 
 ## Ownership
 
-During a blind rebuild, a failure in the protected helper or protected generic
-test is a Foundation defect. Stop the gate and report it. Only the workflow
-maintainer may repair the protected source, manifest, immutable copy, and
-import evidence. The rebuild Agent must not add a Lab-side bypass.
+For a failure in the generated helper, register the current run's implementation script under the Builder shared-script repair procedure, correct the wiring, and retest with the existing EditMode test and the actual button. The maintainer reviews the proposed change to the original source. Escalate defects in the protected generic test or manifest with the observed results. Preserve the original import evidence.

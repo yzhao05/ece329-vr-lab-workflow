@@ -62,10 +62,7 @@ Builder Pack 为 AI 提供以下允许使用的基础：
 - 历次重建中提炼出的跨 Lab 构建经验；
 - Gate 0–6、8 状态机、验证脚本和证据模板。
 
-AI 只能直接调用 Common，通过指定工具导入 ApprovedAssets，并通过 Gate 5
-materializer 原样复制受保护基础；不能手工复制或修改这些来源，也不能修改工作流、
-Skill、Policy 或知识库。发现这些基础存在问题时，AI 必须暂停当前 Gate 并向用户
-汇报，不能自行修改基础设施或写替代代码。
+AI 直接调用 Common，通过指定工具导入 ApprovedAssets，并通过 Gate 5 materializer 原样复制受保护基础。若本实验使用的 Common 或 Gate 5 基础实现脚本有问题，Agent 可以按 Builder 规程先登记工作区副本，修改并复测通过后继续本关。原始发布包和其他运行保留各自版本。
 
 Unity MCP 当前禁用。Unity 中的编译、Test Runner、Game View 和交互检查由用户
 按照 AI 给出的详细步骤完成。
@@ -279,7 +276,7 @@ AI 会：
 用户需要：检查 AI 的 PASS 证据。如果无问题，回复“继续”或同义表达。
 
 发布包固定哈希只允许工作流维护端更新。Gate 0 基线保存在
-`BuildEvidence/<lab_id>/gate0-protected-baseline.json`，不能覆盖或重新生成；后续所有 Gate 发现受保护文件相对基线有新增、删除或变化时会停止。
+`BuildEvidence/<lab_id>/gate0-protected-baseline.json`，不能覆盖或重新生成；后续所有 Gate 发现受保护文件相对基线有未登记的新增、删除或变化时会停止。
 
 Gate 4 尚未生成脚手架时，用户授权的维护方可登记逐文件旧／新哈希维护凭据，
 保留原基线和 Gate 0–3 审批。Builder 不得签发、修改、删除或重新登记凭据，
@@ -463,7 +460,7 @@ PDF，再提交用户确认；文件存在不代表验收通过。后续实验�
 
 任一 Gate 出现代码错误或逻辑阻塞时，Agent 自动启动复盘，无需用户另行批准。
 先记录现象和归属，再修复当前 Lab 范围内的问题、重新验证并沉淀已验证经验，
-随后返回原 Gate。受保护基础缺陷仍交维护方修复，不能借复盘绕过哈希或重采基线。
+随后返回原 Gate。对符合条件的共享脚本，先登记本次工程副本，再修改并复测；需要变更源母本、策略或设置的问题交维护方处理。保留原始基线和校验记录。
 等待用户、尚未执行的测试和普通 pending 状态不等于失败，不制造虚假复盘。
 
 记录保存在 `BuildEvidence/<lab_id>/blocker-retrospectives/<sequence>.json`；
@@ -520,7 +517,7 @@ AI 应在当前 Gate 内检查按钮事件、EventSystem、模板激活状态、
 
 ### AI 想修改工作流或可复用基础
 
-要求 AI 停止并汇报问题。Builder Agent 不得修改：
+共享实现脚本的工作区副本可按 Builder 规程登记修复；需要改变下列受保护输入时，向维护者报告：
 
 ```text
 .agents/
@@ -529,7 +526,7 @@ Tools/
 KnowledgeBase/
 ApprovedAssets/
 ReusableFoundation/
-UnityProject/LocalPackages/com.emvr.lab-common/
+LocalPackages/com.emvr.lab-common/
 ```
 
 这些问题应交给工作流维护者处理，修复后再恢复当前 Gate。
