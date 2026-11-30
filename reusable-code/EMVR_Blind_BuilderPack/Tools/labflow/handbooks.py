@@ -78,7 +78,8 @@ def source_allowed(relative, lab_id, flow, state):
     scene = "UnityProject/" + state["scene"] if state.get("scene") else None
     scene_refs = (scene, scene + ".meta") if scene else ()
     return (isinstance(relative, str) and (relative.startswith(prefixes) or relative in scene_refs)
-            and "/handbooks/" not in relative and not relative.endswith("workflow_state.json"))
+            and "/handbooks/" not in relative and not relative.endswith("workflow_state.json")
+            and not Path(relative).match(".labflow-*.tmp"))
 
 
 def collect(root, state, flow):
@@ -461,12 +462,16 @@ def incremental_docx(source, destination, lab_id, paragraphs):
         action, outside = "insert_current_lab_section", xml
     ET.fromstring(updated)
     destination = Path(destination); destination.parent.mkdir(parents=True, exist_ok=True)
-    temp = destination.with_suffix(".tmp.docx")
-    with zipfile.ZipFile(source) as original, zipfile.ZipFile(temp, 'w') as output:
-        for info in original.infolist():
-            output.writestr(info, updated if info.filename == "word/document.xml" else parts[info.filename])
-    temp.replace(destination)
-    verify_increment(source, destination, lab_id)
+    with tempfile.NamedTemporaryFile(dir=destination.parent, suffix=".docx", delete=False) as staged:
+        temp = Path(staged.name)
+    try:
+        with zipfile.ZipFile(source) as original, zipfile.ZipFile(temp, 'w') as output:
+            for info in original.infolist():
+                output.writestr(info, updated if info.filename == "word/document.xml" else parts[info.filename])
+        verify_increment(source, temp, lab_id)
+        temp.replace(destination)
+    finally:
+        temp.unlink(missing_ok=True)
     return {"section_id": "EMVR-LAB:" + lab_id, "action": action,
             "before_section_sha256": hashlib.sha256(xml[span[0]:span[1]]).hexdigest().upper() if span else None,
             "after_section_sha256": hashlib.sha256(block).hexdigest().upper(),

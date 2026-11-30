@@ -248,7 +248,7 @@ function clearDesign() {
 }
 async function read(path) {
   const response = await fetch(path, {cache:"no-store"});
-  if (!response.ok) throw Error(String(response.status));
+  if (!response.ok) throw Object.assign(Error(response.statusText), {status:response.status});
   return response.json();
 }
 function errorStatus() {
@@ -273,7 +273,7 @@ async function refresh() {
       let id = target ? target.design_id : requested;
       if (!target && requested === null) {
         try { id = (await read("data/latest.json")).design_id; }
-        catch (err) { if (err.message !== "404") throw err; }
+        catch (err) { if (err.status !== 404) throw err; }
       }
       if (id == null) {
         updateLayout(null);
@@ -297,8 +297,12 @@ async function refresh() {
     }
     refreshFailed = false;
     find("progress").textContent = lastStatus;
-  } catch {
+  } catch (err) {
     updateLayout(null);
+    if (err.status === 404 && stages) {
+      standalone = null;
+      clearDesign();
+    }
     refreshFailed = true;
     find("progress").textContent = errorStatus();
   } finally {

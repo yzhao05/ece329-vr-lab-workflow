@@ -187,6 +187,12 @@ def test_finished_handoff(tmp_path):
     corrected = Path(cli(tmp_path, "export", key)["artifacts"])
     assert corrected != bundle and (corrected / machine_copy.name).read_bytes() == approved_input
     assert json.loads(machine_copy.read_text(encoding="utf-8")) == {"historical": "previous export"}
+    revised_copy = corrected / machine_copy.name
+    revised_copy.write_text('{"draft":"unconfirmed edit"}', encoding="utf-8")
+    assert "conflicting bundle" in cli(tmp_path, "builder-init", key, ok=False)
+    assert not (tmp_path / "private/builds").exists()
+    assert json.loads(revised_copy.read_text(encoding="utf-8")) == {"draft": "unconfirmed edit"}
+    revised_copy.write_bytes(approved_input)
     machine_copy.write_bytes(approved_input)
     # A user may keep notes next to the PDFs. Only the approved handoff goes to Builder.
     (bundle / "personal-notes.txt").write_text("not part of the design")
@@ -571,6 +577,18 @@ def test_gate5b_archive_bound_to_acceptance(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="Archive conflict"):
         run("publish")
     assert copy.read_text() == "Archive with a different recorded source"
+    # A relocated archive subdirectory requires an explicit decision before merging.
+    archived_scripts = out / "course_lab" / status["evidence"]["compile_content_digest"] / "Scripts"
+    relocated = archived_scripts.with_name("moved-scripts")
+    archived_scripts.rename(relocated)
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(relocated), str(archived_scripts))
+    else:
+        archived_scripts.symlink_to(relocated, target_is_directory=True)
+    with pytest.raises(ValueError, match="redirected path"):
+        run("publish")
+    assert (relocated / copy.name).read_text() == "Archive with a different recorded source"
     status.clear()
     status.update(migration_required=True, current_gate=None)
     with pytest.raises(ValueError, match="legacy"):

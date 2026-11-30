@@ -18,7 +18,10 @@ PREVIOUS_BRIDGES = {
 
 def install_layout_bridge(project):
     source = Path(__file__).with_name("EmvrSceneLayoutPreview.cs")
-    target = native_path(project) / "Assets/EmvrWorkflowPreview/Editor" / source.name
+    project = native_path(project).resolve()
+    target = project / "Assets/EmvrWorkflowPreview/Editor" / source.name
+    if not target.resolve().is_relative_to(project):
+        raise ValueError(f"Scene preview script is outside the Unity project: {target}")
     script = source.read_text(encoding="utf-8")
     if target.exists():
         existing = target.read_bytes().replace(b"\r\n", b"\n")
@@ -37,12 +40,27 @@ def _snapshot_manifest(cache, relative, source, ticks):
         if source == "live" and time.time() - snapshot.stat().st_mtime > 10:
             return None
         data = json.loads(snapshot.read_text(encoding="utf-8-sig"))
-        if data["scene"] == relative.as_posix() and int(data["fileTicks"]) == ticks:
+        if (data["scene"] == relative.as_posix() and int(data["fileTicks"]) == ticks
+                and isinstance(data.get("objects"), list)):
             return data
     except (OSError, ValueError, KeyError, TypeError):
         # The editor may have closed or replaced its live manifest during this poll.
         pass
     return None
+
+
+def _snapshot_objects(objects):
+    items = []
+    for item in objects:
+        try:
+            position = [item["position"][axis] for axis in "xyz"]
+            matrix = item["matrix"]
+            if len(matrix) == 16 and all(math.isfinite(n) for n in position + matrix):
+                items.append({"id": item["id"], "name": item["name"], "position": position,
+                              "mesh": item["mesh"], "matrix": matrix, "colors": item["colors"]})
+        except (KeyError, TypeError, OverflowError):
+            continue
+    return items
 
 
 def scene_layout(pack, lab, geometry=None):
@@ -72,20 +90,16 @@ def scene_layout(pack, lab, geometry=None):
             binary = (cache / (relative.as_posix() + f".{source}.json.bin")).resolve()
             if not binary.is_relative_to(cache) or not binary.is_file():
                 continue
+            items = _snapshot_objects(data["objects"])
+            if not items:
+                continue
             if geometry is not None:
                 if geometry != digest:
                     return None
                 content = binary.read_bytes()
                 # Unity can publish a new mesh between reading the manifest and the file.
                 return content if hashlib.sha256(content).hexdigest() == digest else None
-            items = []
-            for item in data["objects"]:
-                position = [item["position"][axis] for axis in "xyz"]
-                matrix = item["matrix"]
-                if len(matrix) == 16 and all(math.isfinite(n) for n in position + matrix):
-                    items.append({"id": item["id"], "name": item["name"], "position": position,
-                                  "mesh": item["mesh"], "matrix": matrix, "colors": item["colors"]})
-            return {"scene": relative.stem, "source": source, "geometry": digest, "objects": items} if items else None
+            return {"scene": relative.stem, "source": source, "geometry": digest, "objects": items}
     except (OSError, ValueError, AttributeError, KeyError, TypeError, OverflowError):
         return None
     return None

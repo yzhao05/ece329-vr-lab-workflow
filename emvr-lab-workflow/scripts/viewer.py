@@ -20,7 +20,7 @@ from workspace import DEFAULT_STATE, ROOT, SNAPSHOT_VERSION, active_builder, dum
 from scene_layout import scene_layout
 
 
-VIEWER_PROTOCOL = 12
+VIEWER_PROTOCOL = 13
 PREVIEW_ASSETS = {"scene-preview.js", "vendor/three-0.160.1/three.module.min.js", "vendor/three-0.160.1/OrbitControls.js"}
 WEB_ASSETS = {"index.html", "style.css", "stages.json", "viewer.js"} | PREVIEW_ASSETS
 
@@ -121,6 +121,14 @@ def handler(state, web, nonce):
 
     class ViewerHandler(BaseHTTPRequestHandler):
         def do_GET(self):
+            port = self.server.server_port
+            local_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+            if port == 80:
+                local_hosts.update(("127.0.0.1", "localhost"))
+            hosts = self.headers.get_all("Host", [])
+            if len(hosts) != 1 or hosts[0].lower() not in local_hosts:
+                self.send_error(403, "Use the local workflow viewer URL")
+                return
             request = urlsplit(self.path)
             path = request.path.removeprefix("/")
             geometry = parse_qs(request.query).get("geometry", [None])[0]

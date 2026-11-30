@@ -62,6 +62,16 @@ class IncrementTests(unittest.TestCase):
         h.verify_increment(two,three,'lab_one')
         self.assertIn(b'Lab Two',h.zip_parts(three)['word/document.xml'])
 
+    def test_failed_increment_verification_preserves_previous_handbook(self):
+        dest = self.root / 'out.docx'
+        h.incremental_docx(self.original, dest, self.lab, ['Current Lab'])
+        previous = dest.read_bytes()
+        with mock.patch.object(h, 'verify_increment', side_effect=ValueError("Verification failed")):
+            with self.assertRaisesRegex(ValueError, "Verification failed"):
+                h.incremental_docx(self.original, dest, self.lab, ['Revised Lab'])
+        self.assertEqual(dest.read_bytes(), previous)
+        self.assertEqual(set(self.root.iterdir()), {self.original, dest})
+
     def test_editing_other_chapter_or_image_is_rejected(self):
         dest=self.root/'out.docx';h.incremental_docx(self.original,dest,self.lab,['Current Lab'])
         for name in ('word/document.xml','word/media/old-image.png'):

@@ -452,7 +452,9 @@ class APISecurityTests(unittest.TestCase):
 
     def test_design_can_be_deleted_with_its_token(self) -> None:
         api = self.make_api(APISettings())
-        _, _, created = call_api(api, "POST", "/v1/designs", {"idea": "研究驻波"})
+        create_headers = {"Idempotency-Key": "design-delete-test"}
+        idea = {"idea": "研究驻波"}
+        _, _, created = call_api(api, "POST", "/v1/designs", idea, request_headers=create_headers)
         path = f"/v1/designs/{created['design_id']}"
         headers = {"Authorization": f"Bearer {created['design_access_token']}"}
 
@@ -463,6 +465,9 @@ class APISecurityTests(unittest.TestCase):
         self.assertEqual(payload, {})
         self.assertTrue(missing.startswith("404"))
         self.assertEqual(missing_payload["error"], "session_not_found")
+        retry, _, payload = call_api(api, "POST", "/v1/designs", idea, request_headers=create_headers)
+        self.assertTrue(retry.startswith("404"))
+        self.assertEqual(payload["error"], "session_not_found")
 
     def test_ready_checks_storage_read_write_path(self) -> None:
         api = self.make_api(APISettings())

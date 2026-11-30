@@ -100,7 +100,7 @@ Gate 5A 若已导入的 `XR Interaction Setup.prefab` 报副本哈希不符，�
 python emvr-lab-workflow/scripts/builder.py "PACK" approve-gate --lab-id LAB_ID --gate 8 --note "用户原话" --turn-id TURN_ID --notes "复盘草稿.md"
 ```
 
-与设计关联的复盘存入 `knowledge/newknowledge/<design_id>/<设计指纹>.md`；独立 Builder 使用 `knowledge/newknowledge/builder/<lab_id>/<验收版本指纹>.md`。草稿由主 Agent 在工作区证据目录准备，只记录与实验有关的事实。旧版已验收的运行可用上述入口补档；状态为待归档时无需再次向用户请求批准。
+与设计关联的复盘存入 `knowledge/newknowledge/<design_id>/<设计指纹>.md`；独立 Builder 使用 `knowledge/newknowledge/builder/<lab_id>/<验收版本指纹>.md`。若同一版本已有不同内容的复盘，归档命令在同目录保存 `run-<摘要>.md`。向用户返回本次状态中的 `knowledge_update`。草稿由主 Agent 在工作区证据目录准备，只记录与实验有关的事实。旧版已验收的运行可用上述入口补档；状态为待归档时无需再次向用户请求批准。
 
 **Gate 8 的最后一步由主 Agent 整理维护者上传副本。** 将提交名与手册确认一起收集，已知提交名时给上方命令加 `--submitter "名字"`，未指定则沿用构建编号 `lab_id`。默认带上本次复盘；本轮另有新增知识文件时，对每个文件追加一次 `--knowledge-file "相对于 knowledge/newknowledge 的路径"`。沿用本次构建使用的 `--state-dir`（如有）。命令会在状态目录的 `uploads/<lab_id>/` 中生成两个独立的本地上传副本。对照开发手册核对该版本的源码和本地依赖，遇到项目特有的其他源码类型时由 Agent 补入副本并保留相对路径与元数据。核对两个文件夹后给出 `newcode`、`newknowledge` 的完整路径、实验编号和关联的设计编号，让用户自行上传或压缩。手册和复盘已验收但副本整理失败时，说明“Gate 8 已验收，上传副本待整理”，修正错误后运行 `builder.py "PACK" prepare-upload --lab-id LAB_ID`，沿用原提交名及额外知识文件，无需再次批准。[用户提交步骤](../README.md#knowledge-archive)
 

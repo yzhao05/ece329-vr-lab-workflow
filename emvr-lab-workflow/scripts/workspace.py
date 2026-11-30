@@ -94,6 +94,7 @@ def builder_command(pack, *args):
     if hashlib.sha256(script.read_bytes()).hexdigest() in {
         "d86e54ca5488871ac79a6921c17efcd751d6c086fdcf8d86e5e6980a174c19f6",
         "1a35f936eebcba80e68d9e82da4ef3fbe3765ccb8f20510547dc7ec81c1cfbaa",
+        "8fcef33934a3b7435d73292900bfe2480f45d562d024cc9605c2881d1a7a2c2b",
     }:
         script = BASE / "Tools/labflow/labflow.py"
     return [sys.executable, str(script), "--project-root", str(pack), *args]
@@ -115,7 +116,7 @@ def run_directory(state, key, fingerprint):
     return state / "builds" / name / BASE.name
 
 
-def recap_path(pack, lab_id, status):
+def recap_path(pack, lab_id, status, *, canonical=False):
     contract = pack / "LabSpecs" / valid_id(lab_id) / "design-input/builder-gate1-input.json"
     document = json.loads(contract.read_text(encoding="utf-8-sig")).get("document", {}) if contract.is_file() else {}
     if document.get("source_design_id"):
@@ -126,7 +127,18 @@ def recap_path(pack, lab_id, status):
         fingerprint = (status.get("evidence") or {}).get("compile_content_digest")
     if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", fingerprint):
         raise ValueError("Cannot locate the accepted revision for the Gate 8 retrospective.")
-    return Path("knowledge/newknowledge") / folder / (fingerprint + ".md")
+    base = Path("knowledge/newknowledge") / folder / (fingerprint + ".md")
+    if not canonical:
+        marker = upload_marker(pack, lab_id).with_name("gate8-retrospective.location.json")
+        if marker.is_file():
+            record = json.loads(marker.read_text(encoding="utf-8"))
+            if (record.get("base") == base.as_posix()
+                    and record.get("build") == status["evidence"]["compile_content_digest"]):
+                variant = record.get("variant", "")
+                if not re.fullmatch(r"[0-9a-f]{64}", variant):
+                    raise ValueError("Invalid Gate 8 retrospective location record.")
+                return base.with_name("run-" + variant + ".md")
+    return base
 
 
 def upload_marker(pack, lab_id):
@@ -143,15 +155,41 @@ def remember_upload(pack, lab_id, digest, request):
     return saved
 
 
+def publish_recap(pack, lab_id, status, base, content):
+    # Separate workspaces can finish the same design revision concurrently.
+    # Keep this lock in the shared package state, outside the knowledge library.
+    base_key = hashlib.sha256(base.as_posix().encode("utf-8")).hexdigest()
+    marker = upload_marker(pack, lab_id).with_name("gate8-retrospective.location.json")
+    with lock(SKILL / "state/locks/knowledge" / (base_key + ".lock")):
+        rel = base
+        target = ROOT / rel
+        variant = None
+        if target.exists() and target.read_text(encoding="utf-8-sig") != content:
+            variant = hashlib.sha256((base_key + content).encode("utf-8")).hexdigest()
+            rel = base.with_name("run-" + variant + ".md")
+            target = ROOT / rel
+        if not target.exists():
+            write_text(target, content)
+        elif variant and target.read_text(encoding="utf-8-sig") != content:
+            raise ValueError(f"Conflicting archived retrospective. Check the existing file: {target}")
+        if variant:
+            write_json(marker, {"base": base.as_posix(), "build": status["evidence"]["compile_content_digest"],
+                                "variant": variant})
+        else:
+            marker.unlink(missing_ok=True)
+        return rel
+
+
 def finish_gate8(pack, lab_id, note, receipt, notes, upload_request):
     # Called under the approval lock. Keep a recoverable draft until publication
     # succeeds, including across a crash just after the native gate is approved.
     status = json.loads(labflow(pack, "status", "--lab-id", lab_id))
-    rel = recap_path(pack, lab_id, status)
+    base = recap_path(pack, lab_id, status, canonical=True)
     pending = receipt.parent / "gate8-retrospective.pending.json"
     prior = json.loads(receipt.read_text(encoding="utf-8")) if receipt.exists() else None
     if prior is not None and prior != {"gate": 8, "note": note}:
         raise ValueError("This user message is already bound to a different approval.")
+    rel = recap_path(pack, lab_id, status)
     target = ROOT / rel
     if status["workflow_complete"] and not pending.exists() and target.is_file() and target.stat().st_size:
         if upload_request is not None:
@@ -170,23 +208,24 @@ def finish_gate8(pack, lab_id, note, receipt, notes, upload_request):
         if status.get("current_gate") != 8 or not status.get("gate_ready_for_approval"):
             raise ValueError("Gate 8 is not ready for approval: " + "; ".join(status.get("gate_blockers", [])))
     if draft and (complete or retry):
-        if draft["path"] != rel.as_posix():
+        if draft["path"] != base.as_posix():
             raise ValueError("Pending retrospective does not match the accepted revision.")
         content = draft["notes"]
     else:
         content = notes.read_text(encoding="utf-8-sig").strip() if notes else ""
         if not content:
             raise ValueError("Gate 8 needs the agent's nonempty UTF-8 retrospective via --notes FILE.")
-        write_json(pending, {"path": rel.as_posix(), "notes": content, "receipt": receipt.name, "state_digest": state_digest})
+        write_json(pending, {"path": base.as_posix(), "notes": content, "receipt": receipt.name, "state_digest": state_digest})
     if upload_request is not None:
         remember_upload(pack, lab_id, status["evidence"]["compile_content_digest"], upload_request)
     if not complete:
         write_json(receipt, {"gate": 8, "note": note})
         labflow(pack, "approve-gate", "--lab-id", lab_id, "--gate", "8", "--note", note)
         accepted = json.loads(labflow(pack, "status", "--lab-id", lab_id))
-        if not accepted.get("workflow_complete") or recap_path(pack, lab_id, accepted) != rel:
+        if (not accepted.get("workflow_complete") or recap_path(pack, lab_id, accepted, canonical=True) != base
+                or accepted["evidence"]["compile_content_digest"] != status["evidence"]["compile_content_digest"]):
             raise ValueError("Gate 8 acceptance changed. Revalidate the current revision before publishing the retrospective.")
-    write_text(target, content + "\n")
+    rel = publish_recap(pack, lab_id, status, base, content + "\n")
     pending.unlink()
     return f"Gate 8 completed. knowledge_update: {rel.as_posix()}"
 

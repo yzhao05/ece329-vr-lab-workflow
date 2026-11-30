@@ -42,6 +42,14 @@ def test_layout_follows_registered_scene_and_prefers_current_editor_state(tmp_pa
     assert scene_layout(tmp_path, "demo")["source"] == "saved"
     live.write_text(json.dumps({**data, "geometry": None}))
     assert scene_layout(tmp_path, "demo")["source"] == "saved"
+    incomplete = {"id": 3, "name": "Probe being initialized"}
+    live.write_text(json.dumps({**data, "objects": [incomplete]}))
+    assert scene_layout(tmp_path, "demo")["source"] == "saved"
+    assert scene_layout(tmp_path, "demo", digest) == blob
+    live.write_text(json.dumps({**data, "objects": [incomplete, *data["objects"]]}))
+    current = scene_layout(tmp_path, "demo")
+    assert current["source"] == "live"
+    assert [item["id"] for item in current["objects"]] == [2]
     live.write_text(json.dumps({**data, "objects": []}))
     assert scene_layout(tmp_path, "demo") is None
     os.utime(live, (1, 1))

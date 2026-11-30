@@ -127,13 +127,13 @@ class APISettings:
         return not normalized or "*" in self.allowed_origins or normalized in self.allowed_origins
 
     def accepts_access_code(self, candidate: str) -> bool:
-        return not self.access_code or hmac.compare_digest(self.access_code, candidate)
+        return not self.access_code or hmac.compare_digest(self.access_code.encode(), candidate.encode())
 
     def accepts_prompt_debug_token(self, candidate: str) -> bool:
         return (
             self.prompt_debug_enabled
             and bool(self.prompt_debug_token)
-            and hmac.compare_digest(self.prompt_debug_token, candidate)
+            and hmac.compare_digest(self.prompt_debug_token.encode(), candidate.encode())
         )
 
 

@@ -12,6 +12,7 @@ const view = {
   check: {details:{causal_chain:{cause:"current"},feasibility:{controls_are_defined:false}},status:"READY", final:false, issues:[], report_ready:false, builder_ready:false}
 };
 let latest = "design_a";
+let designStatus = 200;
 const words = new Uint32Array([1,3, 0,0,0, 0,0,0, 0,0,0, 1,3,3,0,1,2]);
 new Float32Array(words.buffer,8,9).set([-1,0,0, 1,0,0, 0,1,0.5]);
 let geometryRequests = 0;
@@ -28,6 +29,10 @@ const server = http.createServer((req, res) => {
     return res.end(Buffer.from(words.buffer));
   }
   if (url === "/data/latest.json" || url === "/data/design_a.json") {
+    if (url === "/data/design_a.json" && designStatus !== 200) {
+      res.writeHead(designStatus);
+      return res.end();
+    }
     res.writeHead(200, {"Content-Type":"application/json"});
     return res.end(JSON.stringify(url.endsWith("latest.json") ? {design_id:latest} : view));
   }
@@ -127,6 +132,12 @@ const server = http.createServer((req, res) => {
     await page.locator("#language").click();
     latest = "design_a";
     await page.waitForFunction(() => document.querySelector("#notes dt") !== null);
+    designStatus = 503;
+    await page.waitForFunction(() => document.querySelector("#progress").textContent.includes("更新暂时中断"));
+    assert.equal(await page.locator("#notes dt").count(), 1);
+    designStatus = 404;
+    await page.waitForFunction(() => document.querySelector("#progress").textContent.includes("无法读取"));
+    assert.equal(await page.locator("#notes dt").count(), 0);
     await page.goto(base + "/?design=missing");
     await page.waitForFunction(() => document.querySelector("#progress").textContent.includes("无法读取"));
     console.log("PASS: four panels, desktop/mobile, safe text, refresh, missing design.");

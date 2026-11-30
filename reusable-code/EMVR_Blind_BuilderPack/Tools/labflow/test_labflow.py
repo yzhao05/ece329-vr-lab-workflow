@@ -7,7 +7,9 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from unittest import mock
 
@@ -842,6 +844,72 @@ class LabflowTests(unittest.TestCase):
                 "Protected file changed after Gate 0: Policies/reuse-policy.md",
                 errors,
             )
+
+    def test_concurrent_gate_zero_capture_preserves_registered_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = make_source_reference_fixture(root)
+            state["evidence"] = {"boundary_verifier": "passed"}
+            barrier = threading.Barrier(2)
+            collect = labflow.collect_protected_files
+
+            def simultaneous_snapshot(*args):
+                snapshot = collect(*args)
+                barrier.wait(timeout=10)
+                return snapshot
+
+            with mock.patch.object(labflow, "foundation_errors", return_value=[]), mock.patch.object(
+                labflow, "collect_protected_files", side_effect=simultaneous_snapshot
+            ), ThreadPoolExecutor(max_workers=2) as pool:
+                attempts = [pool.submit(labflow.capture_gate0_protected_baseline, root,
+                                        "lab_example", copy.deepcopy(state)) for _ in range(2)]
+                self.assertEqual(sum(attempt.exception() is None for attempt in attempts), 1)
+
+            saved = labflow.load_state(root, "lab_example")
+            self.assertEqual(labflow.protected_baseline_errors(root, saved), [])
+
+    def test_contract_import_reports_incomplete_shapes(self) -> None:
+        lab = "lab_example"
+        contracts = {
+            "lab_spec": {"entry_step_id": "observe"},
+            "objects": {"objects": [{"object_id": "coil"}]},
+            "steps": {"steps": [{"step_id": "observe", "expected_object_ids": ["coil"]}]},
+            "rubric": {"rubrics": [{"step_id": "observe"}]},
+            "telemetry_map": {"event_types": [{"event_type": "session_start"}]},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for kind, contract in contracts.items():
+                path = labflow.contract_candidates(root, lab, kind)[0]
+                labflow.write_json(path, {"lab_id": lab, **contract})
+            self.assertEqual(labflow.validate_contracts(root, lab)[0], [])
+            objects = labflow.contract_candidates(root, lab, "objects")[0]
+            for body, expected in (([], "objects: contract must be a JSON object"),
+                                   ({"lab_id": lab, "objects": ["coil"]}, "objects[0]: entry must be a JSON object"),
+                                   ({"lab_id": lab, "objects": [{}]}, "objects[0].object_id: must be a non-empty string")):
+                with self.subTest(body=body):
+                    labflow.write_json(objects, body, force=True)
+                    self.assertIn(expected, labflow.validate_contracts(root, lab)[0])
+
+    def test_failed_state_replacement_preserves_prior_version(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = {"lab_id": "lab_example", "stage": "gate_0_in_progress"}
+            labflow.save_state(root, "lab_example", state)
+            path = labflow.state_path(root, "lab_example")
+            original = path.read_bytes()
+            original_content = labflow.gate5_lab_output_digest(root, "lab_example")
+
+            def replace_while_checking(_staged, _target):
+                self.assertEqual(labflow.gate5_lab_output_digest(root, "lab_example"), original_content)
+                raise PermissionError
+
+            state["stage"] = "gate_1_in_progress"
+            with mock.patch.object(labflow.os, "replace", side_effect=replace_while_checking):
+                with self.assertRaises(PermissionError):
+                    labflow.save_state(root, "lab_example", state)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_gate_zero_readiness_requires_captured_baseline(self) -> None:
         state = {

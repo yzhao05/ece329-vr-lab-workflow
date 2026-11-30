@@ -15,6 +15,7 @@ import os
 import re
 import stat
 import sys
+import tempfile
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -222,10 +223,30 @@ def utc_now() -> str:
 
 
 def write_text(path: Path, content: str, force: bool = False) -> None:
-    if path.exists() and not force:
-        raise RuntimeError(f"Refusing to overwrite existing file: {path}")
+    path = Path(native_path(path))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8", newline="\n")
+    if not force:
+        try:
+            stream = path.open("x", encoding="utf-8", newline="\n")
+        except FileExistsError as error:
+            raise RuntimeError(f"Refusing to overwrite existing file: {path}") from error
+        try:
+            with stream:
+                stream.write(content)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return
+
+    # A failed save must leave the previous approvals and evidence readable.
+    staging = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", prefix=".labflow-",
+                                          suffix=".tmp", dir=path.parent, delete=False)
+    try:
+        with staging:
+            staging.write(content)
+        os.replace(staging.name, path)
+    finally:
+        Path(staging.name).unlink(missing_ok=True)
 
 
 def write_json(path: Path, payload: dict[str, Any], force: bool = False) -> None:
@@ -810,11 +831,10 @@ def capture_gate0_protected_baseline(
         "file_count": len(snapshot["files"]),
         "files": snapshot["files"],
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
     content = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    # Only the writer that acquired this new baseline may roll it back.
+    write_text(path, content)
     try:
-        with open(native_path(path), "x", encoding="utf-8", newline="\n") as stream:
-            stream.write(content)
         state["protected_baseline"] = {
             "path": relative.as_posix(),
             "sha256": file_sha256(path),
@@ -1537,7 +1557,7 @@ def gate5_lab_output_digest(root: Path, lab_id: str) -> str:
     if lab_spec.exists():
         included.extend(
             path for path in lab_spec.rglob("*")
-            if path.is_file() and path.name != "workflow_state.json"
+            if path.name != "workflow_state.json" and not path.match(".labflow-*.tmp") and path.is_file()
         )
     contracts = root / "LabInterfaceContracts"
     if contracts.exists():
@@ -2364,7 +2384,11 @@ def validate_contracts(root: Path, lab_id: str) -> tuple[list[str], list[str], d
     for kind in CONTRACT_KINDS:
         try:
             path = find_contract(root, lab_id, kind)
-            bundle[kind] = read_json(path)
+            contract = read_json(path)
+            if isinstance(contract, dict):
+                bundle[kind] = contract
+            else:
+                errors.append(f"{kind}: contract must be a JSON object")
         except RuntimeError as error:
             errors.append(str(error))
 
@@ -2387,19 +2411,22 @@ def validate_contracts(root: Path, lab_id: str) -> tuple[list[str], list[str], d
     steps = bundle["steps"].get("steps")
     rubrics = bundle["rubric"].get("rubrics")
     events = bundle["telemetry_map"].get("event_types")
-    for label, value in (("objects", objects), ("steps", steps), ("rubrics", rubrics), ("event_types", events)):
+    for label, value, id_field in (("objects", objects, "object_id"), ("steps", steps, "step_id"),
+                                   ("rubrics", rubrics, "step_id"), ("event_types", events, "event_type")):
         if not isinstance(value, list) or not value:
             errors.append(f"{label}: must be a non-empty list")
+            continue
+        for index, item in enumerate(value):
+            if not isinstance(item, dict):
+                errors.append(f"{label}[{index}]: entry must be a JSON object")
+            elif not isinstance(item.get(id_field), str) or not item[id_field].strip():
+                errors.append(f"{label}[{index}].{id_field}: must be a non-empty string")
 
     if errors:
         return errors, warnings, bundle
 
     object_ids = [item.get("object_id") for item in objects]
     step_ids = [item.get("step_id") for item in steps]
-    if any(not value for value in object_ids):
-        errors.append("objects: every object requires object_id")
-    if any(not value for value in step_ids):
-        errors.append("steps: every step requires step_id")
     for value in sorted(str(x) for x in duplicate_values(object_ids)):
         errors.append(f"objects: duplicate object_id {value}")
     for value in sorted(str(x) for x in duplicate_values(step_ids)):
@@ -2408,7 +2435,7 @@ def validate_contracts(root: Path, lab_id: str) -> tuple[list[str], list[str], d
     object_id_set = set(object_ids)
     step_id_set = set(step_ids)
     entry_step = bundle["lab_spec"].get("entry_step_id")
-    if entry_step not in step_id_set:
+    if not isinstance(entry_step, str) or entry_step not in step_id_set:
         errors.append(f"lab_spec: entry_step_id {entry_step!r} does not exist")
 
     rubric_steps: set[Any] = set()
@@ -2419,8 +2446,12 @@ def validate_contracts(root: Path, lab_id: str) -> tuple[list[str], list[str], d
             errors.append(f"rubric: references missing step {step_id!r}")
     for step in steps:
         step_id = step.get("step_id")
-        for object_id in step.get("expected_object_ids", []):
-            if object_id not in object_id_set:
+        expected_ids = step.get("expected_object_ids", [])
+        if not isinstance(expected_ids, list):
+            errors.append(f"steps: {step_id} expected_object_ids must be a list")
+            expected_ids = []
+        for object_id in expected_ids:
+            if not isinstance(object_id, str) or object_id not in object_id_set:
                 errors.append(f"steps: {step_id} references missing object {object_id!r}")
         if step_id not in rubric_steps:
             warnings.append(f"rubric: step {step_id} has no rubric entry")

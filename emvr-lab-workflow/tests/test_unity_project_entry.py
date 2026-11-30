@@ -76,7 +76,7 @@ def test_scaffold_stops_before_native_command_and_reads_asset_via_short_entry(tm
     blocked = subprocess.run(args, env=env, capture_output=True, encoding="utf-8")
     assert blocked.returncode and "Unity Editor entry unavailable" in blocked.stderr
     assert "native scaffold" not in blocked.stdout
-    source = pack / "ApprovedAssets/EMVRRoom/Lighting/RoomLighting.lighting"
+    source = Path("\\\\?\\" + str(pack)) / "ApprovedAssets/EMVRRoom/Lighting/RoomLighting.lighting"
     source.parent.mkdir(parents=True)
     source.write_bytes(b"lighting fixture")
     too_long = subprocess.run([*args[:2], "--entry-dir", str(tmp_path / ("u" * 160)), *args[2:]],

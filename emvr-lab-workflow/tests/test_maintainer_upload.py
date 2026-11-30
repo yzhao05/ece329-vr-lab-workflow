@@ -57,6 +57,8 @@ print(json.dumps(s))
     write(project / "Packages/manifest.json", '{"dependencies":{"pkg":"file:../LocalPackages/pkg"}}')
     write(project / "ProjectSettings/ProjectVersion.txt", "2022")
     write(tmp_path / "knowledge/newknowledge/other-run.md", "unrelated")
+    if linked:
+        write(tmp_path / "knowledge/newknowledge" / recap, "Earlier build of this design")
     state = tmp_path / "private"
     prefix = [sys.executable, str(scripts / "builder.py"), "--state-dir", str(state), str(pack)]
     retry = ["prepare-upload", "--lab-id", lab, "--knowledge-file", "supplement.md"]
@@ -97,5 +99,11 @@ print(json.dumps(s))
                      "LocalPackages/pkg/Runtime.cs", "Packages/manifest.json", "ProjectSettings/ProjectVersion.txt"]:
         assert (unity / relative).read_bytes() == (project / relative).read_bytes()
     assert not (unity / "Assets/main.unity").exists()
+    if linked:
+        assert (tmp_path / "knowledge/newknowledge" / recap).read_text() == "Earlier build of this design"
+        variant = Path(delivery["knowledge_update"]).relative_to("knowledge/newknowledge")
+        assert variant.parent == recap.parent and variant.name.startswith("run-")
+        recap = variant
+    assert (knowledge / recap).read_text().strip() == "Lab retrospective"
     assert {p.relative_to(knowledge) for p in knowledge.rglob("*") if p.is_file()} == {recap, Path("supplement.md")}
     assert (knowledge / recap).read_bytes() == (tmp_path / delivery["knowledge_update"]).read_bytes()

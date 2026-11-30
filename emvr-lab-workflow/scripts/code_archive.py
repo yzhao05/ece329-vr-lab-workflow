@@ -14,6 +14,13 @@ from workspace import ROOT, approve_user_gate, dump, labflow, lock, native_path,
 SOURCE_TYPES = {".cs", ".shader", ".shadergraph", ".shadersubgraph", ".compute", ".hlsl", ".cginc", ".asmdef", ".asmref"}
 
 
+def archive_target(directory, relative):
+    target = directory / relative
+    if not target.is_relative_to(directory) or target.resolve() != target:
+        raise ValueError(f"Unexpected link or redirected path in the code archive: {target}")
+    return target
+
+
 def sources(pack):
     assets = pack / "UnityProject/Assets"
     result = {}
@@ -80,15 +87,17 @@ def archive(pack, lab, action, files=(), destination=ROOT / "reusable-code/newco
         fingerprint = status["evidence"].get("compile_content_digest")
         if not isinstance(fingerprint, str) or len(fingerprint) != 64 or any(c not in "0123456789abcdef" for c in fingerprint.lower()):
             raise ValueError("Invalid acceptance digest.")
-        target = native_path(destination.resolve()) / lab / fingerprint
+        archive_root = native_path(destination.resolve())
+        target = archive_target(archive_root, Path(lab) / fingerprint)
         target.parent.mkdir(parents=True, exist_ok=True)
         # Different workspaces can publish the same accepted revision.
-        with lock(target.with_suffix(".lock")), tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        archive_lock = archive_target(archive_root, Path(lab) / (fingerprint + ".lock"))
+        with lock(archive_lock), tempfile.TemporaryDirectory(dir=target.parent) as tmp:
             bundle = Path(tmp) / "code"
             missing = []
             for source in inputs:
                 relative = source.relative_to(assets)
-                existing = target / relative
+                existing = archive_target(target, relative)
                 if existing.exists():
                     if existing.is_file() and filecmp.cmp(source, existing, shallow=False):
                         continue
@@ -107,7 +116,7 @@ def archive(pack, lab, action, files=(), destination=ROOT / "reusable-code/newco
                 publish_directory(bundle, target)
             else:
                 for relative in missing:
-                    output = target / relative
+                    output = archive_target(target, relative)
                     output.parent.mkdir(parents=True, exist_ok=True)
                     (bundle / relative).replace(output)
         return {"archive": str(target), "files": selected}

@@ -72,6 +72,16 @@ def complete_pdf(path):
         return stream.read().rstrip().endswith(b"%%EOF")
 
 
+def matches_saved_contract(path, contract):
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig")) == contract
+    except FileNotFoundError:
+        # Missing inputs can be regenerated from the approved session.
+        return True
+    except (UnicodeError, json.JSONDecodeError):
+        return False
+
+
 def handoff(engine, design, state, start_builder, language=None, translations=None, rebuild_missing=False):
     if design.get("guided_export_ready"):
         raise ValueError("这份历史设计已归档。要生成 Builder 输入，请在统一工作流中创建并确认 VR 方案。")
@@ -91,16 +101,12 @@ def handoff(engine, design, state, start_builder, language=None, translations=No
     contract_name = "builder-gate1-input.json"
     # A saved design may predate a correction to how its inventory is rendered.
     # Deliver corrected files separately; a running Builder keeps its approved inputs.
-    old_contract = folder / contract_name
-    previous = contract
-    if old_contract.is_file():
-        try:
-            previous = json.loads(old_contract.read_text(encoding="utf-8"))
-        except (UnicodeError, json.JSONDecodeError):
-            previous = None
-    if previous != contract:
+    if not matches_saved_contract(folder / contract_name, contract):
         edition = hashlib.sha256(dump(contract).encode("utf-8")).hexdigest()[:12]
         folder = folder.with_name(folder.name + "-" + edition)
+        if not matches_saved_contract(folder / contract_name, contract):
+            raise ValueError(f"Saved handoff differs from the approved design. "
+                             f"Move the conflicting bundle to a backup and retry: {folder}")
     pdfs = {"design.pdf": "design", "builder-gate1-input.pdf": "builder"}
     missing_pdfs = [name for name in pdfs if not complete_pdf(folder / name)]
     if missing_pdfs:

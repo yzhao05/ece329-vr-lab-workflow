@@ -12,6 +12,7 @@ from http import HTTPStatus
 from threading import RLock
 from typing import Any, Callable, Iterable
 from urllib.parse import parse_qs
+from weakref import WeakValueDictionary
 from wsgiref.simple_server import make_server
 
 from .engine import WorkflowEngine
@@ -66,7 +67,7 @@ class WorkflowAPI:
         )
         self._create_idempotency: dict[str, dict[str, Any]] = {}
         self._create_idempotency_lock = RLock()
-        self._create_request_locks: dict[str, RLock] = {}
+        self._create_request_locks: WeakValueDictionary[str, RLock] = WeakValueDictionary()
         self.feedback = feedback_service or FeedbackService(
             ExperienceStore(getattr(getattr(self.engine, 'store', None), 'path', None), project_id=self.settings.project_id),
             ModelExperienceExtractor(getattr(self.engine, 'generator', None)),
@@ -288,6 +289,10 @@ class WorkflowAPI:
                                     "The same Idempotency-Key cannot be reused for a different design."
                                 )
                             result = deepcopy(cached["response"])
+                            if result is None:
+                                raise SessionNotFound("This design was deleted.")
+                            if not self.engine.verify_design_token(result["design_id"], result["design_access_token"]):
+                                raise SessionConflict("Design credentials changed. Use the current design session.")
                         else:
                             result = self.engine.create_design(idea, interaction_state, **model_options)
                             with self._create_idempotency_lock:
@@ -298,7 +303,6 @@ class WorkflowAPI:
                                 while len(self._create_idempotency) > 100:
                                     oldest = next(iter(self._create_idempotency))
                                     self._create_idempotency.pop(oldest, None)
-                                    self._create_request_locks.pop(oldest, None)
                 return self._respond(start_response, HTTPStatus.CREATED, result)
 
             resume_match = re.fullmatch(r"/v1/designs/([^/]+)/resume", path)
@@ -495,6 +499,12 @@ class WorkflowAPI:
                 self._require_design_token(environ, design_match.group(1))
                 with self.engine._lock_for_design(design_match.group(1)):
                     self.engine.delete_design(design_match.group(1))
+                    # Keep the bounded idempotency record so a delayed create
+                    # retry cannot restore the deleted design or its credentials.
+                    with self._create_idempotency_lock:
+                        for cached in self._create_idempotency.values():
+                            if (cached["response"] or {}).get("design_id") == design_match.group(1):
+                                cached["response"] = None
                     self.feedback.store.delete_design(design_match.group(1))
                 return self._respond(start_response, HTTPStatus.NO_CONTENT, None)
 
