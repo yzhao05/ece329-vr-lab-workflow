@@ -7,7 +7,10 @@ import stat
 import tempfile
 
 from code_archive import SOURCE_TYPES
-from workspace import ROOT, labflow, lock, native_path, recap_path, remember_upload, unified_builder_status, upload_marker, valid_id
+from workspace import (
+    ROOT, labflow, lock, native_path, recap_path, recap_repairs, remember_upload,
+    unified_builder_status, upload_marker, valid_id,
+)
 
 
 ASSET_SOURCE = SOURCE_TYPES | {
@@ -70,7 +73,9 @@ def copy_upload(pack, lab, state, status, submitter, knowledge_files):
     version = Path(lab) / digest
     code_root = native_path(ROOT / "reusable-code/newcode").resolve()
     knowledge_root = native_path(ROOT / "knowledge/newknowledge").resolve()
-    recap = recap_path(pack, lab, status).relative_to("knowledge/newknowledge")
+    recap = recap_path(pack, lab, status)
+    repairs = recap_repairs(pack, lab, status)
+    archived_files = [path.relative_to("knowledge/newknowledge") for path in (recap, *repairs)]
     project = native_path(pack / "UnityProject").resolve(strict=True)
     manifest = project / "Packages/manifest.json"
     dependencies = json.loads(manifest.read_text(encoding="utf-8-sig"))["dependencies"]
@@ -105,7 +110,7 @@ def copy_upload(pack, lab, state, status, submitter, knowledge_files):
             else:
                 copy_file(folder, target, project)
         copy_file(project / "ProjectSettings/ProjectVersion.txt", unity / "ProjectSettings/ProjectVersion.txt", project)
-        for relative in [recap, *map(Path, knowledge_files)]:
+        for relative in dict.fromkeys([*archived_files, *map(Path, knowledge_files)]):
             if relative.is_absolute() or PureWindowsPath(relative).anchor or ".." in relative.parts:
                 raise ValueError("Knowledge files must be relative to knowledge/newknowledge/.")
             copy_file(knowledge_root / relative, knowledge / relative, knowledge_root)
@@ -116,5 +121,6 @@ def copy_upload(pack, lab, state, status, submitter, knowledge_files):
         delivery = dest / ("handoff-" + Path(tmp).name)
         staging.rename(delivery)
     return {"lab_id": lab, "knowledge_update": status["knowledge_update"],
+            "repair_updates": [path.as_posix() for path in repairs],
             "newcode": str(delivery / (name + "_newcode")),
             "newknowledge": str(delivery / (name + "_newknowledge"))}

@@ -53,14 +53,17 @@ def test_gate8_approval_publishes_recap_and_recovers_after_write_failure(tmp_pat
     assert calls == []
     folder = "design_1" if linked else "builder/test_lab"
     target = tmp_path / "knowledge/newknowledge" / folder / (fingerprint + ".md")
+    repair_draft = pack / "BuildEvidence/test_lab/approval-turns/self-repairs.md"
+    repair_draft.write_text("Fixed the script and reran compilation.", encoding="utf-8")
     with pytest.raises(OSError, match="native save interrupted"):
         workspace.approve_user_gate(*args, notes)
     assert not status["workflow_complete"] and not target.exists()
     notes.unlink()
+    repair_draft.unlink()
     write = workspace.write_text
 
     def fail_publication(path, content):
-        if path == target:
+        if (linked and path == target) or (not linked and "self-repairs" in path.parts):
             raise OSError("disk full")
         write(path, content)
 
@@ -68,7 +71,7 @@ def test_gate8_approval_publishes_recap_and_recovers_after_write_failure(tmp_pat
         patch.setattr(workspace, "write_text", fail_publication)
         with pytest.raises(OSError, match="disk full"):
             workspace.approve_user_gate(*args)
-    assert not target.exists()
+    assert target.exists() == (not linked)
     pending = workspace.unified_builder_status(pack, status.copy())
     assert pending["retrospective_pending"] and not pending["workflow_complete"]
     workspace.approve_user_gate(*args)
@@ -77,3 +80,8 @@ def test_gate8_approval_publishes_recap_and_recovers_after_write_failure(tmp_pat
     assert target.read_text(encoding="utf-8") == "已修复路径，XR 待实机验证。\n"
     complete = workspace.unified_builder_status(pack, status.copy())
     assert complete["workflow_complete"] and tmp_path / complete["knowledge_update"] == target
+    archived, = complete["repair_updates"]
+    report = tmp_path / archived
+    assert report.parent == tmp_path / "knowledge/newknowledge/self-repairs/test_lab"
+    assert "Fixed the script and reran compilation." in report.read_text(encoding="utf-8")
+    assert list(report.parent.glob("*.md")) == [report]

@@ -57,8 +57,11 @@ print(json.dumps(s))
     write(project / "Packages/manifest.json", '{"dependencies":{"pkg":"file:../LocalPackages/pkg"}}')
     write(project / "ProjectSettings/ProjectVersion.txt", "2022")
     write(tmp_path / "knowledge/newknowledge/other-run.md", "unrelated")
+    repairs_draft = pack / "BuildEvidence" / lab / "approval-turns/self-repairs.md"
     if linked:
         write(tmp_path / "knowledge/newknowledge" / recap, "Earlier build of this design")
+        write(repairs_draft, "Gate 4: corrected the lab script and verified compilation.\n")
+        write(tmp_path / "knowledge/newknowledge/self-repairs" / lab / "other-run.md", "Older repair")
     state = tmp_path / "private"
     prefix = [sys.executable, str(scripts / "builder.py"), "--state-dir", str(state), str(pack)]
     retry = ["prepare-upload", "--lab-id", lab, "--knowledge-file", "supplement.md"]
@@ -85,6 +88,9 @@ print(json.dumps(s))
     assert pending["upload_pending"] and not pending["workflow_complete"]
     assert pending["current_gate"] == 8 and "上传副本待整理" in pending["status_line"]
     assert not list((state / "uploads" / lab).iterdir())
+    if linked:
+        # A later upload retry reads this run's accepted archive.
+        repairs_draft.unlink(missing_ok=True)
     write(tmp_path / "knowledge/newknowledge/supplement.md", "this run")
     result = run(["prepare-upload", "--lab-id", lab] if linked else approve)
     assert result.returncode == 0, result.stderr
@@ -105,5 +111,15 @@ print(json.dumps(s))
         assert variant.parent == recap.parent and variant.name.startswith("run-")
         recap = variant
     assert (knowledge / recap).read_text().strip() == "Lab retrospective"
-    assert {p.relative_to(knowledge) for p in knowledge.rglob("*") if p.is_file()} == {recap, Path("supplement.md")}
+    expected_knowledge = {recap, Path("supplement.md")}
+    if linked:
+        [archived] = map(Path, delivery["repair_updates"])
+        relative = archived.relative_to("knowledge/newknowledge")
+        assert relative.parent == Path("self-repairs") / lab
+        assert (knowledge / relative).read_bytes() == (tmp_path / archived).read_bytes()
+        assert "corrected the lab script" in (knowledge / relative).read_text(encoding="utf-8")
+        expected_knowledge.add(relative)
+    else:
+        assert delivery["repair_updates"] == []
+    assert {p.relative_to(knowledge) for p in knowledge.rglob("*") if p.is_file()} == expected_knowledge
     assert (knowledge / recap).read_bytes() == (tmp_path / delivery["knowledge_update"]).read_bytes()

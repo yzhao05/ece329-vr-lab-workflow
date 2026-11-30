@@ -196,9 +196,15 @@ def test_finished_handoff(tmp_path):
     machine_copy.write_bytes(approved_input)
     # A user may keep notes next to the PDFs. Only the approved handoff goes to Builder.
     (bundle / "personal-notes.txt").write_text("not part of the design")
+    design_repairs = tmp_path / "private/runs" / key / "self-repairs.md"
+    design_repairs.parent.mkdir(parents=True, exist_ok=True)
+    design_repairs.write_text("Design export fixed and retested.", encoding="utf-8")
     result = cli(tmp_path, "builder-init", key)
     pack = Path(result["builder_workspace"])
     lab_id = "ece329_solenoid_regression"
+    repair_draft = pack / "BuildEvidence" / lab_id / "approval-turns/self-repairs.md"
+    assert repair_draft.read_bytes() == design_repairs.read_bytes()
+    repair_draft.write_text("Design and Builder repairs recorded.", encoding="utf-8")
     assert (result["design_id"], result["lab_id"]) == (key, lab_id)
     assert cli(tmp_path, "show", key)["status_line"] == result["status_line"]
     premature = subprocess.run(
@@ -231,6 +237,7 @@ def test_finished_handoff(tmp_path):
     frozen = inputs / machine_copy.name
     frozen.write_bytes(machine_copy.read_bytes())
     resumed = cli(tmp_path, "builder-init", key)
+    assert repair_draft.read_text(encoding="utf-8") == "Design and Builder repairs recorded."
     assert (resumed["design_id"], resumed["lab_id"]) == (key, lab_id)
     assert resumed["builder_workspace"] == str(pack)
     assert resumed["builder_inputs_match_export"] is False

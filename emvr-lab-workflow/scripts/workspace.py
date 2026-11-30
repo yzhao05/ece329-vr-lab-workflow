@@ -129,16 +129,36 @@ def recap_path(pack, lab_id, status, *, canonical=False):
         raise ValueError("Cannot locate the accepted revision for the Gate 8 retrospective.")
     base = Path("knowledge/newknowledge") / folder / (fingerprint + ".md")
     if not canonical:
-        marker = upload_marker(pack, lab_id).with_name("gate8-retrospective.location.json")
-        if marker.is_file():
-            record = json.loads(marker.read_text(encoding="utf-8"))
-            if (record.get("base") == base.as_posix()
-                    and record.get("build") == status["evidence"]["compile_content_digest"]):
-                variant = record.get("variant", "")
-                if not re.fullmatch(r"[0-9a-f]{64}", variant):
-                    raise ValueError("Invalid Gate 8 retrospective location record.")
-                return base.with_name("run-" + variant + ".md")
+        record = recap_location(pack, lab_id, status, base)
+        if "variant" in record:
+            return base.with_name("run-" + record["variant"] + ".md")
     return base
+
+
+def recap_location(pack, lab_id, status, base):
+    marker = upload_marker(pack, lab_id).with_name("gate8-retrospective.location.json")
+    try:
+        record = json.loads(marker.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(record, dict):
+        raise ValueError("Invalid Gate 8 retrospective location record.")
+    if record.get("base") != base.as_posix() or record.get("build") != status["evidence"]["compile_content_digest"]:
+        return {}
+    for key in ("variant", "repair_digest"):
+        if key in record and (not isinstance(record[key], str) or not re.fullmatch(r"[0-9a-f]{64}", record[key])):
+            raise ValueError("Invalid Gate 8 retrospective location record.")
+    return record
+
+
+def repair_path(lab_id, digest):
+    return Path("knowledge/newknowledge/self-repairs") / valid_id(lab_id) / (digest + ".md")
+
+
+def recap_repairs(pack, lab_id, status):
+    base = recap_path(pack, lab_id, status, canonical=True)
+    digest = recap_location(pack, lab_id, status, base).get("repair_digest")
+    return [repair_path(lab_id, digest)] if digest else []
 
 
 def upload_marker(pack, lab_id):
@@ -155,7 +175,7 @@ def remember_upload(pack, lab_id, digest, request):
     return saved
 
 
-def publish_recap(pack, lab_id, status, base, content):
+def publish_recap(pack, lab_id, status, base, content, repairs):
     # Separate workspaces can finish the same design revision concurrently.
     # Keep this lock in the shared package state, outside the knowledge library.
     base_key = hashlib.sha256(base.as_posix().encode("utf-8")).hexdigest()
@@ -172,9 +192,24 @@ def publish_recap(pack, lab_id, status, base, content):
             write_text(target, content)
         elif variant and target.read_text(encoding="utf-8-sig") != content:
             raise ValueError(f"Conflicting archived retrospective. Check the existing file: {target}")
+        build = status["evidence"]["compile_content_digest"]
+        record = {}
         if variant:
-            write_json(marker, {"base": base.as_posix(), "build": status["evidence"]["compile_content_digest"],
-                                "variant": variant})
+            record["variant"] = variant
+        if repairs:
+            article = (f"lab_id: `{lab_id}`  \ncompile_content_digest: `{build}`  \n"
+                       f"knowledge_update: `{rel.as_posix()}`\n\n{repairs}\n")
+            digest = hashlib.sha256(article.encode("utf-8")).hexdigest()
+            path = ROOT / repair_path(lab_id, digest)
+            if not path.resolve().is_relative_to((ROOT / "knowledge/newknowledge").resolve()):
+                raise ValueError(f"Unexpected redirected self-repair archive: {path}")
+            if not path.exists():
+                write_text(path, article)
+            elif path.read_text(encoding="utf-8-sig") != article:
+                raise ValueError(f"Conflicting archived self-repair report: {path}")
+            record["repair_digest"] = digest
+        if record:
+            write_json(marker, {"base": base.as_posix(), "build": build, **record})
         else:
             marker.unlink(missing_ok=True)
         return rel
@@ -211,11 +246,20 @@ def finish_gate8(pack, lab_id, note, receipt, notes, upload_request):
         if draft["path"] != base.as_posix():
             raise ValueError("Pending retrospective does not match the accepted revision.")
         content = draft["notes"]
+        repairs = draft.get("repairs", "")
     else:
         content = notes.read_text(encoding="utf-8-sig").strip() if notes else ""
         if not content:
             raise ValueError("Gate 8 needs the agent's nonempty UTF-8 retrospective via --notes FILE.")
-        write_json(pending, {"path": base.as_posix(), "notes": content, "receipt": receipt.name, "state_digest": state_digest})
+        repair_notes = receipt.parent / "self-repairs.md"
+        if repair_notes.resolve() != repair_notes:
+            raise ValueError(f"Unexpected redirected self-repair draft: {repair_notes}")
+        try:
+            repairs = repair_notes.read_text(encoding="utf-8-sig").strip()
+        except FileNotFoundError:
+            repairs = ""
+        write_json(pending, {"path": base.as_posix(), "notes": content, "repairs": repairs,
+                             "receipt": receipt.name, "state_digest": state_digest})
     if upload_request is not None:
         remember_upload(pack, lab_id, status["evidence"]["compile_content_digest"], upload_request)
     if not complete:
@@ -225,7 +269,7 @@ def finish_gate8(pack, lab_id, note, receipt, notes, upload_request):
         if (not accepted.get("workflow_complete") or recap_path(pack, lab_id, accepted, canonical=True) != base
                 or accepted["evidence"]["compile_content_digest"] != status["evidence"]["compile_content_digest"]):
             raise ValueError("Gate 8 acceptance changed. Revalidate the current revision before publishing the retrospective.")
-    rel = publish_recap(pack, lab_id, status, base, content + "\n")
+    rel = publish_recap(pack, lab_id, status, base, content + "\n", repairs)
     pending.unlink()
     return f"Gate 8 completed. knowledge_update: {rel.as_posix()}"
 
@@ -298,6 +342,7 @@ def unified_builder_status(pack, data):
                         current_gate=8, next_action="Archive the Gate 8 retrospective using the recorded approval.")
         else:
             data["knowledge_update"] = rel.as_posix()
+            data["repair_updates"] = [p.as_posix() for p in recap_repairs(pack, lab_id, data)]
             marker = upload_marker(pack, lab_id)
             try:
                 saved = json.loads(marker.read_text(encoding="utf-8"))
@@ -315,7 +360,7 @@ def read_builder_status(pack, lab_id, fingerprint=None):
     fields = ("lab_id", "current_gate", "current_gate_name", "workflow_complete", "accepted",
               "gate_ready_for_approval", "gate8_step", "migration_required", "stage")
     summary = {key: data.get(key) for key in fields}
-    for key in ("retrospective_pending", "upload_pending", "knowledge_update"):
+    for key in ("retrospective_pending", "upload_pending", "knowledge_update", "repair_updates"):
         if key in data:
             summary[key] = data[key]
     summary["status_line"] = builder_progress(data)

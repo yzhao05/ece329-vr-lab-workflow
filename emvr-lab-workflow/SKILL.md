@@ -23,6 +23,8 @@ Codex 每次启用本 Skill，先打开与任务对应的实时网页，再开�
 
 会话默认在 `emvr-lab-workflow/state/`；交付根已有旧版 `state/` 时会续用。自定义目录时，在查看器和工作流子命令**之前**传入相同的 `--state-dir` 和 `--web-dir`。引擎缺失时用当前解释器执行 `python -m pip install ./emvr-lab-workflow/design`，再重试原步骤。默认由宿主理解对话，若已配置原 Design 模型适配器，可在工作流子命令之前传 `--provider environment`。
 
+**记录本次自主修复。** 每次自主排错、修改并复测后，向本实验的 UTF-8 Markdown 记录追加一条，写明 Design 阶段或 Builder Gate、问题现象、原因（未知则注明）、实际修改、复测方法与结果，以及仍待验证的内容。Design 使用当前状态目录下的 `runs/<design_id>/self-repairs.md`。首次用 `builder-init` 创建工作区时会带入该记录。进入 Builder 后，统一向本次工作区的 `BuildEvidence/<lab_id>/approval-turns/self-repairs.md` 追加，直接从 Builder 开始的实验也使用这里。只在发生实际修复时创建记录。Gate 8 会自动读取这份文件。
+
 ## 新建设计
 
 - **触发条件**　用户明确要开始一个新实验。
@@ -102,7 +104,9 @@ python emvr-lab-workflow/scripts/builder.py "PACK" approve-gate --lab-id LAB_ID 
 
 与设计关联的复盘存入 `knowledge/newknowledge/<design_id>/<设计指纹>.md`；独立 Builder 使用 `knowledge/newknowledge/builder/<lab_id>/<验收版本指纹>.md`。若同一版本已有不同内容的复盘，归档命令在同目录保存 `run-<摘要>.md`。向用户返回本次状态中的 `knowledge_update`。草稿由主 Agent 在工作区证据目录准备，只记录与实验有关的事实。旧版已验收的运行可用上述入口补档；状态为待归档时无需再次向用户请求批准。
 
-**Gate 8 的最后一步由主 Agent 整理维护者上传副本。** 将提交名与手册确认一起收集，已知提交名时给上方命令加 `--submitter "名字"`，未指定则沿用构建编号 `lab_id`。默认带上本次复盘；本轮另有新增知识文件时，对每个文件追加一次 `--knowledge-file "相对于 knowledge/newknowledge 的路径"`。沿用本次构建使用的 `--state-dir`（如有）。命令会在状态目录的 `uploads/<lab_id>/` 中生成两个独立的本地上传副本。对照开发手册核对该版本的源码和本地依赖，遇到项目特有的其他源码类型时由 Agent 补入副本并保留相对路径与元数据。核对两个文件夹后给出 `newcode`、`newknowledge` 的完整路径、实验编号和关联的设计编号，让用户自行上传或压缩。手册和复盘已验收但副本整理失败时，说明“Gate 8 已验收，上传副本待整理”，修正错误后运行 `builder.py "PACK" prepare-upload --lab-id LAB_ID`，沿用原提交名及额外知识文件，无需再次批准。[用户提交步骤](../README.md#knowledge-archive)
+同一次 Gate 8 批准还会将本次自主修复记录归入 `knowledge/newknowledge/self-repairs/<lab_id>/<摘要>.md`。用 `repair_updates` 核对并交付实际路径。该列表为空表示本次没有单独归档的修复记录。
+
+**Gate 8 的最后一步由主 Agent 整理维护者上传副本。** 将提交名与手册确认一起收集，已知提交名时给上方命令加 `--submitter "名字"`，未指定则沿用构建编号 `lab_id`。上传副本自动包含本次复盘和已归档的自主修复记录。本轮另有新增知识文件时，对每个文件追加一次 `--knowledge-file "相对于 knowledge/newknowledge 的路径"`。沿用本次构建使用的 `--state-dir`（如有）。命令会在状态目录的 `uploads/<lab_id>/` 中生成两个独立的本地上传副本。对照开发手册核对该版本的源码和本地依赖，遇到项目特有的其他源码类型时由 Agent 补入副本并保留相对路径与元数据。核对两个文件夹后给出 `newcode`、`newknowledge` 的完整路径、实验编号和关联的设计编号，让用户自行上传或压缩。手册和复盘已验收但副本整理失败时，说明“Gate 8 已验收，上传副本待整理”，修正错误后运行 `builder.py "PACK" prepare-upload --lab-id LAB_ID`，沿用原提交名及额外知识文件，无需再次批准。[用户提交步骤](../README.md#knowledge-archive)
 
 **新增知识固定写入交付根下的 `knowledge/newknowledge/`。** 原 `knowledge/extensions/` 的内容继续供检索。新增 Markdown、TXT、JSON，或附同名文字索引的 PDF。新建集成 Builder 工作区会得到当时的 `KnowledgeBase/extensions/newknowledge/` 副本。规则审阅保存在所用状态目录的 `design.sqlite3`，知识库复盘供以后检索参考。
 

@@ -154,6 +154,13 @@ def handoff(engine, design, state, start_builder, language=None, translations=No
             inputs.mkdir()
             for name in (*pdfs, contract_name):
                 shutil.copy2(folder / name, inputs / name)
+            design_repairs = marker_path.parent / "self-repairs.md"
+            if design_repairs.is_file():
+                if design_repairs.resolve() != design_repairs:
+                    raise ValueError(f"Unexpected redirected design repair draft: {design_repairs}")
+                repairs = staged / "BuildEvidence" / lab["lab_id"] / "approval-turns/self-repairs.md"
+                repairs.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(design_repairs, repairs)
             publish_directory(staged, pack)
     inputs = pack / "LabSpecs" / lab["lab_id"] / "design-input"
     if not (inputs.parent / "workflow_state.json").is_file():
